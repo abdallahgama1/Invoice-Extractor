@@ -1,0 +1,279 @@
+import React, { useRef, useState, useEffect } from 'react';
+import { useWorkspace, INVOICE_HISTORY_UPDATED_EVENT } from '@/hooks/useWorkspace';
+import { IncircleSidebar, type NavView } from '@/components/layout/IncircleSidebar';
+import { IncircleHeader } from '@/components/layout/IncircleHeader';
+import { IncircleDashboard } from '@/components/dashboard/IncircleDashboard';
+import { ControlPanel } from '@/components/workspace/ControlPanel';
+import { DataGridPanel } from '@/components/workspace/DataGridPanel';
+import { NewInvoiceLanding } from '@/components/workspace/NewInvoiceLanding';
+import { PartnersPage } from '@/components/partners/PartnersPage';
+import { DefaultsPage } from '@/components/settings/DefaultsPage';
+import { getPartners, PARTNERS_UPDATED_EVENT, type Partner } from '@/services/partnerService';
+import { setLastBillType } from '@/services/billTypeService';
+import { LoadingOverlay } from '@/components/Shared/LoadingOverlay';
+import { Button } from '@/components/ui/button';
+import { ThemeProvider } from '@/components/theme-provider';
+import * as api from '@/services/api';
+
+function AppContent() {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [currentView, setCurrentView] = useState<NavView>('dashboard');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [invoiceStarted, setInvoiceStarted] = useState<boolean>(false);
+  const [historyInvoices, setHistoryInvoices] = useState<any[]>([]);
+  const [partnerCount, setPartnerCount] = useState<number>(() => getPartners().length);
+
+  useEffect(() => {
+    const updateCount = () => setPartnerCount(getPartners().length);
+    window.addEventListener(PARTNERS_UPDATED_EVENT, updateCount);
+    return () => window.removeEventListener(PARTNERS_UPDATED_EVENT, updateCount);
+  }, []);
+
+  const {
+    historyId,
+    metadata,
+    setMetadata,
+    lineItems,
+    setLineItems,
+    sourceImageUrl,
+    sourceImageUrls,
+    activeImageIndex,
+    setActiveImageIndex,
+    uiStatus,
+    saveStatus,
+    errorMessage,
+    handleFileUpload,
+    loadHistoryItem,
+    createNewInvoice,
+    clearWorkspace,
+    exportToExcel,
+    setUiStatus,
+  } = useWorkspace();
+
+  // Load real history records from SQLite database
+  const refreshHistory = async () => {
+    try {
+      const data = await api.fetchHistoryList();
+      setHistoryInvoices(data || []);
+    } catch (err) {
+      console.error('Failed to load history list:', err);
+    }
+  };
+
+  useEffect(() => {
+    refreshHistory();
+    const handleHistoryUpdated = () => refreshHistory();
+    window.addEventListener(INVOICE_HISTORY_UPDATED_EVENT, handleHistoryUpdated);
+    return () => window.removeEventListener(INVOICE_HISTORY_UPDATED_EVENT, handleHistoryUpdated);
+  }, []);
+
+  const handleSelectView = (view: NavView) => {
+    if (view === 'new-invoice') {
+      // Always show landing page when clicking sidebar "New Invoice"
+      setInvoiceStarted(false);
+      createNewInvoice();
+    }
+    setCurrentView(view);
+  };
+
+  const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      handleFileUpload(Array.from(e.target.files)).then(() => {
+        refreshHistory();
+      });
+      // Skip landing, go straight to workspace
+      setInvoiceStarted(true);
+      setCurrentView('new-invoice');
+      e.target.value = '';
+    }
+  };
+
+  const handleSelectInvoice = (id: number) => {
+    loadHistoryItem(id);
+    setInvoiceStarted(true);
+    setCurrentView('new-invoice');
+  };
+
+  const handleDeleteInvoice = async (id: number) => {
+    if (!confirm('Are you sure you want to delete this invoice record?')) return;
+    try {
+      await api.deleteHistoryItem(id);
+      await refreshHistory();
+      if (historyId === id) {
+        clearWorkspace();
+      }
+    } catch (err) {
+      console.error('Failed to delete invoice record:', err);
+    }
+  };
+
+  const handleBulkDeleteInvoices = async (ids: number[]) => {
+    if (!confirm(`Are you sure you want to delete ${ids.length} invoice records?`)) return;
+    try {
+      for (const id of ids) {
+        await api.deleteHistoryItem(id);
+        if (historyId === id) {
+          clearWorkspace();
+        }
+      }
+      await refreshHistory();
+    } catch (err) {
+      console.error('Failed to delete invoice records:', err);
+    }
+  };
+
+  const getOverlayMessage = () => {
+    if (uiStatus === 'extracting') return 'Analyzing invoice structure and extracting line items with Gemini Vision...';
+    if (uiStatus === 'compiling') return 'Formatting data schema and compiling Excel spreadsheet...';
+    return undefined;
+  };
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground antialiased font-sans transition-colors duration-200">
+      {/* Hidden File Input accessible globally */}
+      <input 
+        id="main-file-input"
+        type="file" 
+        multiple
+        ref={fileInputRef} 
+        onChange={onFileChange} 
+        accept="image/*,application/pdf,.xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+        className="hidden" 
+      />
+
+      {/* Non-blocking AI Loading Toast */}
+      {(uiStatus === 'extracting' || uiStatus === 'compiling') && (
+        <LoadingOverlay 
+          message={getOverlayMessage()} 
+          onCancel={() => setUiStatus('idle')}
+        />
+      )}
+
+      {/* Error Notification Toast */}
+      {errorMessage && (
+        <div className="fixed top-4 right-4 z-50 p-4 bg-destructive/10 border border-destructive/20 text-destructive rounded-2xl shadow-xl flex items-center justify-between gap-4 max-w-md animate-in slide-in-from-top-2">
+          <div className="flex items-center gap-2.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-destructive animate-ping shrink-0" />
+            <span className="text-xs font-semibold">{errorMessage}</span>
+          </div>
+          <Button 
+            variant="ghost" 
+            size="sm" 
+            onClick={() => window.location.reload()} 
+            className="text-xs text-destructive hover:bg-destructive/10 rounded-lg h-7 px-2"
+          >
+            Dismiss
+          </Button>
+        </div>
+      )}
+
+      {/* 1. Incircle Left Navigation Sidebar */}
+      <IncircleSidebar
+        currentView={currentView}
+        onSelectView={handleSelectView}
+        invoiceCount={historyInvoices.length}
+        partnerCount={partnerCount}
+      />
+
+      {/* 2. Main Viewport */}
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-background">
+        {/* Top Header */}
+        <IncircleHeader
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+        />
+
+        {/* Scrollable Viewport */}
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6 bg-muted/20">
+          {currentView === 'dashboard' ? (
+            /* Real Invoices Dashboard with Full Table */
+            <IncircleDashboard
+              onSelectInvoice={handleSelectInvoice}
+              onDeleteInvoice={handleDeleteInvoice}
+              onBulkDeleteInvoices={handleBulkDeleteInvoices}
+              onRefreshHistory={refreshHistory}
+              historyInvoices={historyInvoices}
+              onUploadClick={() => fileInputRef.current?.click()}
+              searchQuery={searchQuery}
+            />
+          ) : currentView === 'partners' ? (
+            /* Dedicated Partners (Suppliers & Customers) Directory */
+            <PartnersPage
+              onSelectPartnerForStudio={(partner: Partner) => {
+                createNewInvoice();
+                if (partner.type === 'supplier') {
+                  setLastBillType('OrderBills');
+                  setMetadata(prev => ({ ...prev, billType: 'OrderBills', suppId: partner.code }));
+                } else if (partner.type === 'customer') {
+                  setLastBillType('SalesBills');
+                  setMetadata(prev => ({ ...prev, billType: 'SalesBills', custId: partner.code }));
+                } else {
+                  setMetadata(prev => ({ ...prev, orderAgentId: partner.code, salesAgentId: partner.code }));
+                }
+                setCurrentView('new-invoice');
+              }}
+              onOpenInvoiceStudio={() => handleSelectView('new-invoice')}
+            />
+          ) : currentView === 'defaults' ? (
+            /* Default Values Settings Page */
+            <DefaultsPage />
+          ) : (
+            /* Unified New Invoice Workspace */
+            <div className="flex flex-col h-full gap-4 w-full">
+              {!invoiceStarted ? (
+                <NewInvoiceLanding 
+                  onCreateNew={() => setInvoiceStarted(true)} 
+                  onUpload={(files) => {
+                    handleFileUpload(files);
+                    setInvoiceStarted(true);
+                  }} 
+                />
+              ) : (
+                <>
+                  {/* Full Width Enhanced ERP Destination Metadata Banner */}
+                  <ControlPanel
+                    metadata={metadata}
+                    setMetadata={setMetadata}
+                    uiStatus={uiStatus}
+                    saveStatus={saveStatus}
+                    historyId={historyId}
+                    onClearWorkspace={() => {
+                      createNewInvoice();
+                      setInvoiceStarted(false);
+                    }}
+                    hasLineItems={lineItems.length > 0}
+                  />
+
+                  {/* Line Items Data Grid Panel - Full Width */}
+                  <div className="flex-1 flex flex-col h-[calc(100vh-16rem)] min-h-[480px] overflow-hidden">
+                    <DataGridPanel
+                      lineItems={lineItems}
+                      setLineItems={setLineItems}
+                      uiStatus={uiStatus}
+                      sourceImageUrl={sourceImageUrl}
+                      sourceImageUrls={sourceImageUrls}
+                      activeImageIndex={activeImageIndex}
+                      onSelectImageIndex={setActiveImageIndex}
+                      onFileUpload={(files) => handleFileUpload(files)}
+                      onExportClick={exportToExcel}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function App() {
+  return (
+    <ThemeProvider defaultTheme="system" storageKey="invoice_extractor_theme">
+      <AppContent />
+    </ThemeProvider>
+  );
+}
+
+export default App;
