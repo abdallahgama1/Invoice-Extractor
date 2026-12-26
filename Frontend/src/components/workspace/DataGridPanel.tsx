@@ -124,7 +124,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
             disabled={disabled}
             placeholder="Barcode..."
             className={`h-8 bg-transparent border-transparent hover:border-border/80 focus:bg-background focus:border-ring text-[13px] font-mono tabular-nums font-medium placeholder:text-muted-foreground/40 rounded-lg shadow-none ${
-              isNotFound ? 'text-rose-500 dark:text-rose-400 font-semibold' : 'text-primary'
+              isNotFound ? 'text-rose-500 dark:text-rose-400 font-semibold' : 'text-foreground'
             }`}
           />
           {isNotFound && (
