@@ -13,6 +13,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { PartnerCombobox } from '@/components/workspace/PartnerCombobox';
+import { DatePicker } from '@/components/ui/date-picker';
 import type { Metadata } from '@/hooks/useWorkspace';
 import { getPartners, PARTNERS_UPDATED_EVENT } from '@/services/partnerService';
 
@@ -163,13 +164,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = React.memo(({
               Insertion Date
               <span className="text-[9px] font-mono text-muted-foreground/60 font-normal">F_Date</span>
             </Label>
-            <Input 
-              type="date"
-              name="fDate"
-              value={metadata.fDate || ''} 
-              onChange={handleChange} 
+            <DatePicker
+              value={metadata.fDate || ''}
+              onChange={(val) => handlePartnerChange('fDate', val)}
               disabled={disabled}
-              className="h-9 font-medium"
             />
           </div>
 
@@ -229,13 +227,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = React.memo(({
               Invoice Date
               <span className="text-[9px] font-mono text-muted-foreground/60 font-normal">F_Date_Supp</span>
             </Label>
-            <Input 
-              type="date"
-              name="fDateSupp"
-              value={metadata.fDateSupp || ''} 
-              onChange={handleChange} 
+            <DatePicker
+              value={metadata.fDateSupp || ''}
+              onChange={(val) => handlePartnerChange('fDateSupp', val)}
               disabled={disabled}
-              className="h-9 font-medium"
             />
           </div>
         </div>
@@ -272,13 +267,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = React.memo(({
               Insertion Date
               <span className="text-[9px] font-mono text-muted-foreground/60 font-normal">F_Date</span>
             </Label>
-            <Input 
-              type="date"
-              name="fDate"
-              value={metadata.fDate || ''} 
-              onChange={handleChange} 
+            <DatePicker
+              value={metadata.fDate || ''}
+              onChange={(val) => handlePartnerChange('fDate', val)}
               disabled={disabled}
-              className="h-9 font-medium"
             />
           </div>
 
@@ -338,13 +330,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = React.memo(({
               Invoice Date
               <span className="text-[9px] font-mono text-muted-foreground/60 font-normal">F_Date_Supp</span>
             </Label>
-            <Input 
-              type="date"
-              name="fDateSupp"
-              value={metadata.fDateSupp || ''} 
-              onChange={handleChange} 
+            <DatePicker
+              value={metadata.fDateSupp || ''}
+              onChange={(val) => handlePartnerChange('fDateSupp', val)}
               disabled={disabled}
-              className="h-9 font-medium"
             />
           </div>
         </div>
