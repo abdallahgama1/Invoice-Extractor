@@ -5,10 +5,9 @@ import { useBatchQueue } from '@/hooks/useBatchQueue';
 import { IncircleSidebar, type NavView } from '@/components/layout/IncircleSidebar';
 import { IncircleHeader } from '@/components/layout/IncircleHeader';
 import { IncircleDashboard } from '@/components/dashboard/IncircleDashboard';
-import { BatchUploadDialog } from '@/components/dashboard/BatchUploadDialog';
+import { BatchUploadDialog, type UploadPresetContext } from '@/components/dashboard/BatchUploadDialog';
 import { ControlPanel } from '@/components/workspace/ControlPanel';
 import { DataGridPanel } from '@/components/workspace/DataGridPanel';
-import { NewInvoiceLanding } from '@/components/workspace/NewInvoiceLanding';
 import { PartnersPage } from '@/components/partners/PartnersPage';
 import { DefaultsPage } from '@/components/settings/DefaultsPage';
 import { getPartners, initPartnersFromServer, PARTNERS_UPDATED_EVENT, type Partner } from '@/services/partnerService';
@@ -22,10 +21,10 @@ function AppContent() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [currentView, setCurrentView] = useState<NavView>('dashboard');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [invoiceStarted, setInvoiceStarted] = useState<boolean>(false);
   const [historyInvoices, setHistoryInvoices] = useState<any[]>([]);
   const [partnerCount, setPartnerCount] = useState<number>(() => getPartners().length);
   const [isBatchDialogOpen, setIsBatchDialogOpen] = useState<boolean>(false);
+  const [uploadPreset, setUploadPreset] = useState<UploadPresetContext | null>(null);
 
   const batchQueue = useBatchQueue();
 
@@ -50,7 +49,6 @@ function AppContent() {
     activeImageIndex,
     setActiveImageIndex,
     promptNotes,
-    setPromptNotes,
     uiStatus,
     saveStatus,
     errorMessage,
@@ -84,14 +82,20 @@ function AppContent() {
   }, []);
 
   const handleSelectView = (view: NavView) => {
-    if (view === 'new-invoice') {
-      // Always show landing page when clicking sidebar "New Invoice"
-      setInvoiceStarted(false);
-      createNewInvoice();
-    } else if (view === 'dashboard') {
+    if (view === 'dashboard') {
       refreshHistory();
     }
     setCurrentView(view);
+  };
+
+  const openUploadDialog = (preset: UploadPresetContext | null = null) => {
+    setUploadPreset(preset);
+    setIsBatchDialogOpen(true);
+  };
+
+  const handleCreateBlankInvoice = () => {
+    createNewInvoice();
+    setCurrentView('workspace');
   };
 
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -99,17 +103,14 @@ function AppContent() {
       handleFileUpload(Array.from(e.target.files)).then(() => {
         refreshHistory();
       });
-      // Skip landing, go straight to workspace
-      setInvoiceStarted(true);
-      setCurrentView('new-invoice');
+      setCurrentView('workspace');
       e.target.value = '';
     }
   };
 
   const handleSelectInvoice = (id: number) => {
     loadHistoryItem(id);
-    setInvoiceStarted(true);
-    setCurrentView('new-invoice');
+    setCurrentView('workspace');
   };
 
   const handleDeleteInvoice = async (id: number) => {
@@ -200,13 +201,23 @@ function AppContent() {
         </div>
       )}
 
-      {/* Batch Invoice Upload Queue Dialog (continues running even when closed) */}
+      {/* Unified Upload Invoices Dialog (Separate Batch or Combine into 1 Invoice) */}
       <BatchUploadDialog
         open={isBatchDialogOpen}
         onOpenChange={setIsBatchDialogOpen}
+        preset={uploadPreset}
         jobs={batchQueue.jobs}
         stats={batchQueue.stats}
         onEnqueueFiles={batchQueue.enqueueFiles}
+        onCombineUpload={(files, opts) => {
+          createNewInvoice();
+          handleFileUpload(files, opts.promptNotes, {
+            billType: opts.billType,
+            partnerId: opts.partnerId,
+            forceNew: true,
+          });
+          setCurrentView('workspace');
+        }}
         onRetryJob={batchQueue.retryJob}
         onRemoveJob={batchQueue.removeJob}
         onClearFinished={batchQueue.clearFinished}
@@ -259,8 +270,9 @@ function AppContent() {
               onBulkDeleteInvoices={handleBulkDeleteInvoices}
               onRefreshHistory={refreshHistory}
               historyInvoices={historyInvoices}
-              onUploadClick={() => fileInputRef.current?.click()}
-              onBatchUploadClick={() => setIsBatchDialogOpen(true)}
+              onUploadClick={() => openUploadDialog(null)}
+              onBatchUploadClick={() => openUploadDialog(null)}
+              onCreateBlankClick={handleCreateBlankInvoice}
               batchRunningCount={batchQueue.stats.queued + batchQueue.stats.extracting}
               searchQuery={searchQuery}
             />
@@ -268,80 +280,75 @@ function AppContent() {
             /* Dedicated Partners (Suppliers & Customers) Directory */
             <PartnersPage
               onSelectPartnerForStudio={(partner: Partner) => {
-                createNewInvoice();
-                setInvoiceStarted(false);
                 if (partner.type === 'supplier') {
                   setLastBillType('OrderBills');
-                  setMetadata(prev => ({ ...prev, billType: 'OrderBills', suppId: partner.code }));
+                  openUploadDialog({
+                    billType: 'OrderBills',
+                    partnerId: partner.code,
+                    promptNotes: partner.aiPromptNotes || '',
+                  });
                 } else if (partner.type === 'customer') {
                   setLastBillType('SalesBills');
-                  setMetadata(prev => ({ ...prev, billType: 'SalesBills', custId: partner.code }));
+                  openUploadDialog({
+                    billType: 'SalesBills',
+                    partnerId: partner.code,
+                    promptNotes: partner.aiPromptNotes || '',
+                  });
                 } else {
+                  createNewInvoice();
                   setMetadata(prev => ({ ...prev, orderAgentId: partner.code, salesAgentId: partner.code }));
+                  setCurrentView('workspace');
                 }
-                if (partner.aiPromptNotes) {
-                  setPromptNotes(partner.aiPromptNotes);
-                }
-                setCurrentView('new-invoice');
               }}
-              onOpenInvoiceStudio={() => handleSelectView('new-invoice')}
+              onOpenInvoiceStudio={() => openUploadDialog(null)}
             />
           ) : currentView === 'defaults' ? (
             /* Default Values Settings Page */
             <DefaultsPage />
           ) : (
-            /* Unified New Invoice Workspace */
+            /* Invoice Editor Workspace */
             <div className="flex flex-col h-full gap-4 w-full">
-              {!invoiceStarted ? (
-                <NewInvoiceLanding 
-                  onCreateNew={() => setInvoiceStarted(true)} 
-                  onUpload={(files, notes) => {
-                    handleFileUpload(files, notes);
-                    setInvoiceStarted(true);
-                  }}
-                  initialPromptNotes={promptNotes}
-                  activePartnerName={activePartner?.name}
-                />
-              ) : (
-                <>
-                  {/* Full Width Enhanced ERP Destination Metadata Banner */}
-                  <ControlPanel
-                    metadata={metadata}
-                    setMetadata={setMetadata}
-                    uiStatus={uiStatus}
-                    saveStatus={saveStatus}
-                    historyId={historyId}
-                    onClearWorkspace={() => {
-                      createNewInvoice();
-                      setInvoiceStarted(false);
-                    }}
-                    hasLineItems={lineItems.length > 0}
-                  />
+              {/* Full Width Enhanced ERP Destination Metadata Banner */}
+              <ControlPanel
+                metadata={metadata}
+                setMetadata={setMetadata}
+                uiStatus={uiStatus}
+                saveStatus={saveStatus}
+                historyId={historyId}
+                onBackToDashboard={() => {
+                  refreshHistory();
+                  setCurrentView('dashboard');
+                }}
+                onClearWorkspace={() => {
+                  createNewInvoice();
+                  refreshHistory();
+                  setCurrentView('dashboard');
+                }}
+                hasLineItems={lineItems.length > 0}
+              />
 
-                  {/* Line Items Data Grid Panel - Full Width */}
-                  <div className="flex-1 flex flex-col h-[calc(100vh-16rem)] min-h-[480px] overflow-hidden">
-                    <DataGridPanel
-                      lineItems={lineItems}
-                      setLineItems={setLineItems}
-                      uiStatus={uiStatus}
-                      billType={metadata.billType}
-                      invoiceGrandTotal={invoiceGrandTotal}
-                      activePartner={activePartner}
-                      onSavePartnerRule={savePartnerRule}
-                      sourceImageUrl={sourceImageUrl}
-                      sourceImageUrls={sourceImageUrls}
-                      activeImageIndex={activeImageIndex}
-                      onSelectImageIndex={setActiveImageIndex}
-                      onFileUpload={(files) => handleFileUpload(files)}
-                      onExportClick={exportToExcel}
-                      promptNotes={promptNotes}
-                      onReExtract={handleReExtract}
-                      canReExtract={Boolean(historyId && (sourceImageUrls.length > 0 || sourceImageUrl))}
-                      onRevalidateMaster={validateAllPrices}
-                    />
-                  </div>
-                </>
-              )}
+              {/* Line Items Data Grid Panel - Full Width */}
+              <div className="flex-1 flex flex-col h-[calc(100vh-16rem)] min-h-[480px] overflow-hidden">
+                <DataGridPanel
+                  lineItems={lineItems}
+                  setLineItems={setLineItems}
+                  uiStatus={uiStatus}
+                  billType={metadata.billType}
+                  invoiceGrandTotal={invoiceGrandTotal}
+                  activePartner={activePartner}
+                  onSavePartnerRule={savePartnerRule}
+                  sourceImageUrl={sourceImageUrl}
+                  sourceImageUrls={sourceImageUrls}
+                  activeImageIndex={activeImageIndex}
+                  onSelectImageIndex={setActiveImageIndex}
+                  onFileUpload={(files) => handleFileUpload(files)}
+                  onExportClick={exportToExcel}
+                  promptNotes={promptNotes}
+                  onReExtract={handleReExtract}
+                  canReExtract={Boolean(historyId && (sourceImageUrls.length > 0 || sourceImageUrl))}
+                  onRevalidateMaster={validateAllPrices}
+                />
+              </div>
             </div>
           )}
         </main>

@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Layers,
   Upload,
@@ -12,6 +12,7 @@ import {
   FileSpreadsheet,
   FileText,
   FileImage,
+  Files,
   X,
 } from 'lucide-react';
 import {
@@ -33,11 +34,19 @@ import {
 } from '@/components/ui/select';
 import { PartnerCombobox } from '@/components/workspace/PartnerCombobox';
 import { getLastBillType } from '@/services/billTypeService';
+import { getPartnerByCode } from '@/services/partnerService';
 import type { BatchJob, BatchEnqueueOptions } from '@/hooks/useBatchQueue';
+
+export interface UploadPresetContext {
+  billType: 'OrderBills' | 'SalesBills';
+  partnerId?: string;
+  promptNotes?: string;
+}
 
 interface BatchUploadDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  preset?: UploadPresetContext | null;
   jobs: BatchJob[];
   stats: {
     total: number;
@@ -48,6 +57,7 @@ interface BatchUploadDialogProps {
     isRunning: boolean;
   };
   onEnqueueFiles: (files: File[], options: BatchEnqueueOptions) => void;
+  onCombineUpload: (files: File[], options: BatchEnqueueOptions) => void;
   onRetryJob: (jobId: string) => void;
   onRemoveJob: (jobId: string) => void;
   onClearFinished: () => void;
@@ -74,28 +84,71 @@ const formatSize = (bytes: number) => {
 export const BatchUploadDialog: React.FC<BatchUploadDialogProps> = ({
   open,
   onOpenChange,
+  preset = null,
   jobs,
   stats,
   onEnqueueFiles,
+  onCombineUpload,
   onRetryJob,
   onRemoveJob,
   onClearFinished,
   onOpenInvoice,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [uploadMode, setUploadMode] = useState<'batch' | 'combine'>('batch');
   const [billType, setBillType] = useState<'OrderBills' | 'SalesBills'>(() => getLastBillType());
   const [partnerId, setPartnerId] = useState<string>('');
   const [promptNotes, setPromptNotes] = useState<string>('');
   const [isDragging, setIsDragging] = useState(false);
+  const lastAutoRuleRef = useRef<string>('');
+
+  // Sync preset when opened from Partners -> Select
+  useEffect(() => {
+    if (open && preset) {
+      setBillType(preset.billType);
+      setPartnerId(preset.partnerId || '');
+      const note = preset.promptNotes || '';
+      setPromptNotes(note);
+      lastAutoRuleRef.current = note.trim();
+    } else if (open && !preset) {
+      setBillType(getLastBillType());
+    }
+  }, [open, preset]);
+
+  // Auto-fill partner's saved AI rule when picking a partner in the dialog
+  const handlePartnerChange = (newCode: string) => {
+    setPartnerId(newCode);
+    const pType = billType === 'SalesBills' ? 'customer' : 'supplier';
+    const partner = newCode ? getPartnerByCode(newCode, pType) : undefined;
+    const currentTrimmed = promptNotes.trim();
+    if (partner?.aiPromptNotes) {
+      if (!currentTrimmed || currentTrimmed === lastAutoRuleRef.current) {
+        setPromptNotes(partner.aiPromptNotes);
+        lastAutoRuleRef.current = partner.aiPromptNotes.trim();
+      }
+    } else if (currentTrimmed === lastAutoRuleRef.current) {
+      setPromptNotes('');
+      lastAutoRuleRef.current = '';
+    }
+  };
 
   const handleFilesAdded = (fileList: FileList | File[]) => {
     const arr = Array.from(fileList);
     if (arr.length === 0) return;
-    onEnqueueFiles(arr, {
+
+    const options: BatchEnqueueOptions = {
       billType,
       partnerId: partnerId || undefined,
       promptNotes: promptNotes.trim() || undefined,
-    });
+    };
+
+    if (uploadMode === 'combine') {
+      onCombineUpload(arr, options);
+      onOpenChange(false);
+      return;
+    }
+
+    onEnqueueFiles(arr, options);
   };
 
   const progressPct =
@@ -110,14 +163,14 @@ export const BatchUploadDialog: React.FC<BatchUploadDialogProps> = ({
           <div className="flex items-center justify-between pr-6">
             <div className="flex items-center gap-2.5">
               <div className="h-8 w-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-                <Layers className="h-4 w-4" />
+                <Upload className="h-4 w-4" />
               </div>
               <div>
                 <DialogTitle className="text-sm font-bold text-foreground">
-                  Batch Invoice Upload Queue
+                  Upload Invoices
                 </DialogTitle>
                 <DialogDescription className="text-[11px] text-muted-foreground">
-                  Each file is extracted as a separate invoice in the background (safe to close while running)
+                  Upload PDFs, Excel sheets, or photos — batch separately in the background or combine multi-page photos into one bill
                 </DialogDescription>
               </div>
             </div>
@@ -130,7 +183,35 @@ export const BatchUploadDialog: React.FC<BatchUploadDialogProps> = ({
         </DialogHeader>
 
         <div className="p-5 space-y-4 overflow-y-auto flex-1">
-          {/* Shared Batch Options */}
+          {/* Upload Mode Switcher */}
+          <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-muted/60 border border-border">
+            <button
+              type="button"
+              onClick={() => setUploadMode('batch')}
+              className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                uploadMode === 'batch'
+                  ? 'bg-background text-foreground shadow-xs border border-border/60'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5 text-primary" />
+              <span>Separate Invoices (Batch)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setUploadMode('combine')}
+              className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                uploadMode === 'combine'
+                  ? 'bg-background text-foreground shadow-xs border border-border/60'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Files className="h-3.5 w-3.5 text-emerald-600" />
+              <span>Combine into 1 Invoice</span>
+            </button>
+          </div>
+
+          {/* Shared Options */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
@@ -164,22 +245,36 @@ export const BatchUploadDialog: React.FC<BatchUploadDialogProps> = ({
               <PartnerCombobox
                 type={billType === 'SalesBills' ? 'customer' : 'supplier'}
                 value={partnerId}
-                onChange={setPartnerId}
+                onChange={handlePartnerChange}
                 placeholder="Auto-detect per PDF / Excel..."
               />
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <Label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
-              Shared AI Prompt Notes (Optional — leave empty to use each supplier&apos;s saved AI rule)
-            </Label>
+            <div className="flex items-center justify-between">
+              <Label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                AI Prompt Notes (Optional — leave empty to use each supplier&apos;s saved rule)
+              </Label>
+              {promptNotes.trim() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPromptNotes('');
+                    lastAutoRuleRef.current = '';
+                  }}
+                  className="text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
             <textarea
               value={promptNotes}
               onChange={(e) => setPromptNotes(e.target.value)}
               rows={2}
               dir="auto"
-              placeholder="Optional instructions applied to all files added below..."
+              placeholder="e.g. Barcode is the 2nd column from the right, ignore bonus items with 0 total..."
               className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-2 focus:ring-ring/40 resize-none"
             />
           </div>
@@ -202,18 +297,34 @@ export const BatchUploadDialog: React.FC<BatchUploadDialogProps> = ({
             className={`p-5 rounded-2xl border-2 border-dashed cursor-pointer transition-all flex flex-col items-center justify-center gap-2 text-center ${
               isDragging
                 ? 'border-primary bg-primary/10'
+                : uploadMode === 'combine'
+                ? 'border-emerald-500/40 hover:border-emerald-500/70 hover:bg-emerald-500/5'
                 : 'border-border hover:border-primary/50 hover:bg-muted/30'
             }`}
           >
-            <div className="h-10 w-10 rounded-2xl bg-primary/10 text-primary flex items-center justify-center">
-              <Upload className="h-5 w-5" />
+            <div
+              className={`h-10 w-10 rounded-2xl flex items-center justify-center ${
+                uploadMode === 'combine'
+                  ? 'bg-emerald-500/10 text-emerald-600'
+                  : 'bg-primary/10 text-primary'
+              }`}
+            >
+              {uploadMode === 'combine' ? (
+                <Files className="h-5 w-5" />
+              ) : (
+                <Upload className="h-5 w-5" />
+              )}
             </div>
             <div>
               <p className="text-xs font-bold text-foreground">
-                Drop multiple invoice files here, or click to select
+                {uploadMode === 'combine'
+                  ? 'Drop all pages of ONE invoice here, or click to select'
+                  : 'Drop one or more invoice files here, or click to select'}
               </p>
               <p className="text-[11px] text-muted-foreground mt-0.5">
-                PDFs, Excel sheets (.xlsx/.xls/.csv), and images — each file starts extracting automatically
+                {uploadMode === 'combine'
+                  ? 'Combines all selected photos/pages into a single bill and opens straight in the Editor'
+                  : 'Each file extracts as its own separate invoice in the background (safe to close while running)'}
               </p>
             </div>
             <input

@@ -9,7 +9,7 @@ import {
   Building2,
   FileEdit,
   Sparkles,
-  Layers,
+  Plus,
 } from 'lucide-react';
 import { getPartners, PARTNERS_UPDATED_EVENT } from '@/services/partnerService';
 import { Button } from '@/components/ui/button';
@@ -45,6 +45,7 @@ interface IncircleDashboardProps {
   historyInvoices: InvoiceRecord[];
   onUploadClick?: () => void;
   onBatchUploadClick?: () => void;
+  onCreateBlankClick?: () => void;
   batchRunningCount?: number;
   searchQuery?: string;
 }
@@ -56,6 +57,7 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = ({
   historyInvoices = [],
   onUploadClick,
   onBatchUploadClick,
+  onCreateBlankClick,
   batchRunningCount = 0,
   searchQuery = '',
 }) => {
@@ -170,17 +172,28 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = ({
               <span>Delete {selectedInvoiceIds.size}</span>
             </Button>
           )}
-          {onBatchUploadClick && (
+          {onCreateBlankClick && (
             <Button
               variant="outline"
               size="sm"
-              onClick={onBatchUploadClick}
-              className="gap-1.5 rounded-xl font-semibold text-xs shadow-xs border-primary/30 text-primary bg-primary/5 hover:bg-primary/10"
+              onClick={onCreateBlankClick}
+              className="gap-1.5 rounded-xl font-semibold text-xs shadow-xs"
+              title="Create a blank manual invoice without uploading a file"
             >
-              <Layers className="w-3.5 h-3.5" />
-              <span>Batch Upload</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span>Blank</span>
+            </Button>
+          )}
+          {onBatchUploadClick && (
+            <Button
+              size="sm"
+              onClick={onBatchUploadClick}
+              className="gap-1.5 rounded-xl font-semibold text-xs shadow-xs"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Upload Invoices</span>
               {batchRunningCount > 0 && (
-                <Badge variant="default" className="px-1.5 py-0 text-[10px] font-mono">
+                <Badge variant="secondary" className="px-1.5 py-0 text-[10px] font-mono">
                   {batchRunningCount}
                 </Badge>
               )}

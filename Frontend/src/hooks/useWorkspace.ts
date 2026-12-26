@@ -400,7 +400,15 @@ export const useWorkspace = () => {
     setAuditNotice(null);
   };
 
-  const handleFileUpload = async (files: File | File[], customNotes?: string) => {
+  const handleFileUpload = async (
+    files: File | File[],
+    customNotes?: string,
+    overrideOptions?: {
+      billType?: 'OrderBills' | 'SalesBills';
+      partnerId?: string;
+      forceNew?: boolean;
+    }
+  ) => {
     const fileList = Array.isArray(files) ? files : [files];
     if (fileList.length === 0) return;
 
@@ -408,6 +416,13 @@ export const useWorkspace = () => {
     if (customNotes !== undefined) {
       setPromptNotes(customNotes);
     }
+
+    const effectiveBillType = overrideOptions?.billType || metadata.billType;
+    const effectivePartnerId =
+      overrideOptions?.partnerId !== undefined
+        ? overrideOptions.partnerId
+        : (effectiveBillType === 'SalesBills' ? metadata.custId : metadata.suppId);
+    const targetHistoryId = overrideOptions?.forceNew ? null : historyId;
 
     try {
       setUiStatus('extracting');
@@ -421,13 +436,12 @@ export const useWorkspace = () => {
 
       const model = getSelectedAiModel();
       const autoVerify = getDefaults().autoVerifyGrandTotal !== false;
-      const currentPartnerId = metadata.billType === 'SalesBills' ? metadata.custId : metadata.suppId;
       const data = await api.extractInvoice(
         fileList,
         model,
-        metadata.billType,
-        currentPartnerId,
-        historyId,
+        effectiveBillType,
+        effectivePartnerId || undefined,
+        targetHistoryId,
         notesToSend,
         autoVerify
       );
@@ -473,16 +487,17 @@ export const useWorkspace = () => {
         lastAutoFilledRuleRef.current = data.promptNotes.trim();
       }
 
-      const detectedCode = data.partnerId ? String(data.partnerId) : '';
+      const detectedCode = data.partnerId ? String(data.partnerId) : effectivePartnerId;
 
       // Populate metadata if returned by model or auto-detected locally from header
       setMetadata(prev => ({
         ...prev,
-        suppId: prev.billType === 'OrderBills' ? (prev.suppId || detectedCode) : prev.suppId,
-        custId: prev.billType === 'SalesBills' ? (prev.custId || detectedCode) : prev.custId,
-        purInvOriginal: data.invoiceNumber || prev.purInvOriginal,
+        billType: effectiveBillType,
+        suppId: effectiveBillType === 'OrderBills' ? (detectedCode || prev.suppId) : (overrideOptions?.forceNew ? '' : prev.suppId),
+        custId: effectiveBillType === 'SalesBills' ? (detectedCode || prev.custId) : (overrideOptions?.forceNew ? '' : prev.custId),
+        purInvOriginal: data.invoiceNumber || (overrideOptions?.forceNew ? '' : prev.purInvOriginal),
         fDateSupp: data.invoiceDate || prev.fDateSupp,
-        invoiceNumber: data.invoiceNumber || prev.invoiceNumber,
+        invoiceNumber: data.invoiceNumber || (overrideOptions?.forceNew ? '' : prev.invoiceNumber),
         invoiceDate: data.invoiceDate || prev.invoiceDate,
       }));
 

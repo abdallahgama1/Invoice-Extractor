@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Settings2, Building2, Layers, Calendar, Store, Hash, Trash2, UserCheck, Check, Loader2 } from 'lucide-react';
+import { Settings2, Building2, Layers, Calendar, Store, Hash, Trash2, UserCheck, Check, Loader2, ArrowLeft } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -32,6 +32,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   setMetadata, 
   uiStatus,
   saveStatus = 'idle',
+  onBackToDashboard,
   historyId,
   onClearWorkspace,
   hasLineItems = false,
@@ -66,6 +67,18 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       {/* Banner Header: Navigation, Title & Quick Badges */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 pb-4 mb-4 border-b border-border">
         <div className="flex items-center gap-3">
+          {onBackToDashboard && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onBackToDashboard}
+              className="h-8 px-2.5 rounded-xl text-xs font-semibold gap-1.5 text-muted-foreground hover:text-foreground"
+              title="Back to Extracted Invoices"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Invoices</span>
+            </Button>
+          )}
           <div className="flex items-center gap-2.5">
             <div className="h-8 w-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
               <Settings2 className="h-4 w-4" />

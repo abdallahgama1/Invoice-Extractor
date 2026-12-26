@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   LayoutDashboard,
-  FilePlus,
   Users,
   Settings,
   ChevronLeft,
@@ -10,7 +9,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 
-export type NavView = 'dashboard' | 'new-invoice' | 'partners' | 'defaults';
+export type NavView = 'dashboard' | 'workspace' | 'partners' | 'defaults';
 
 interface IncircleSidebarProps {
   currentView: NavView;
@@ -67,17 +66,17 @@ export const IncircleSidebar: React.FC<IncircleSidebarProps> = ({
         <nav className="flex flex-col gap-1.5 text-sm font-medium">
           {/* Dashboard Overview */}
           <Button
-            variant={currentView === 'dashboard' ? 'secondary' : 'ghost'}
+            variant={currentView === 'dashboard' || currentView === 'workspace' ? 'secondary' : 'ghost'}
             onClick={() => onSelectView('dashboard')}
             className={`w-full ${isCollapsed ? 'justify-center px-0' : 'justify-between px-3.5'} gap-3 h-10 rounded-xl font-semibold text-xs ${
-              currentView === 'dashboard'
+              currentView === 'dashboard' || currentView === 'workspace'
                 ? 'bg-secondary text-secondary-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground'
             }`}
             title="Dashboard"
           >
             <div className={`flex items-center ${isCollapsed ? '' : 'gap-3'}`}>
-              <LayoutDashboard className={`w-4 h-4 ${currentView === 'dashboard' ? 'text-primary' : 'text-muted-foreground'}`} />
+              <LayoutDashboard className={`w-4 h-4 ${currentView === 'dashboard' || currentView === 'workspace' ? 'text-primary' : 'text-muted-foreground'}`} />
               {!isCollapsed && <span>Dashboard</span>}
             </div>
             {!isCollapsed && invoiceCount > 0 && (
@@ -85,21 +84,6 @@ export const IncircleSidebar: React.FC<IncircleSidebarProps> = ({
                 {invoiceCount}
               </Badge>
             )}
-          </Button>
-
-          {/* New Invoice */}
-          <Button
-            variant={currentView === 'new-invoice' ? 'secondary' : 'ghost'}
-            onClick={() => onSelectView('new-invoice')}
-            className={`w-full ${isCollapsed ? 'justify-center px-0' : 'justify-start px-3.5'} gap-3 h-10 rounded-xl font-semibold text-xs ${
-              currentView === 'new-invoice'
-                ? 'bg-secondary text-secondary-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-            title="New Invoice"
-          >
-            <FilePlus className={`w-4 h-4 ${currentView === 'new-invoice' ? 'text-primary' : 'text-muted-foreground'}`} />
-            {!isCollapsed && <span>New Invoice</span>}
           </Button>
 
           {/* Suppliers & Customers Directory */}
