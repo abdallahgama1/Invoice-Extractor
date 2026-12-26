@@ -126,7 +126,7 @@ function AppContent() {
     setCurrentView('workspace');
   }, [loadHistoryItem]);
 
-  const handleDeleteInvoice = async (id: number) => {
+  const handleDeleteInvoice = useCallback(async (id: number) => {
     if (!confirm('Are you sure you want to delete this invoice record?')) return;
     try {
       await api.deleteHistoryItem(id);
@@ -137,9 +137,9 @@ function AppContent() {
     } catch (err) {
       console.error('Failed to delete invoice record:', err);
     }
-  };
+  }, [historyId, clearWorkspace, refreshHistory]);
 
-  const handleBulkDeleteInvoices = async (ids: number[]) => {
+  const handleBulkDeleteInvoices = useCallback(async (ids: number[]) => {
     if (!confirm(`Are you sure you want to delete ${ids.length} invoice records?`)) return;
     try {
       for (const id of ids) {
@@ -152,7 +152,17 @@ function AppContent() {
     } catch (err) {
       console.error('Failed to delete invoice records:', err);
     }
-  };
+  }, [historyId, clearWorkspace, refreshHistory]);
+
+  const handleCombineUpload = useCallback((files: File[], opts: { billType: 'OrderBills' | 'SalesBills'; partnerId?: string; promptNotes?: string }) => {
+    createNewInvoice();
+    handleFileUpload(files, opts.promptNotes, {
+      billType: opts.billType,
+      partnerId: opts.partnerId,
+      forceNew: true,
+    });
+    setCurrentView('workspace');
+  }, [createNewInvoice, handleFileUpload]);
 
   const getOverlayMessage = () => {
     if (uiStatus === 'extracting') return 'Analyzing invoice structure and extracting line items with Gemini Vision...';
@@ -222,15 +232,7 @@ function AppContent() {
         jobs={batchQueue.jobs}
         stats={batchQueue.stats}
         onEnqueueFiles={batchQueue.enqueueFiles}
-        onCombineUpload={(files, opts) => {
-          createNewInvoice();
-          handleFileUpload(files, opts.promptNotes, {
-            billType: opts.billType,
-            partnerId: opts.partnerId,
-            forceNew: true,
-          });
-          setCurrentView('workspace');
-        }}
+        onCombineUpload={handleCombineUpload}
         onRetryJob={batchQueue.retryJob}
         onRemoveJob={batchQueue.removeJob}
         onClearFinished={batchQueue.clearFinished}

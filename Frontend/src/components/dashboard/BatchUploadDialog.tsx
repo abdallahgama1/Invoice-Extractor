@@ -25,13 +25,6 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { PartnerCombobox } from '@/components/workspace/PartnerCombobox';
 import { getLastBillType } from '@/services/billTypeService';
 import { getPartnerByCode } from '@/services/partnerService';
@@ -102,16 +95,18 @@ export const BatchUploadDialog: React.FC<BatchUploadDialogProps> = React.memo(({
   const [isDragging, setIsDragging] = useState(false);
   const lastAutoRuleRef = useRef<string>('');
 
-  // Sync preset when opened from Partners -> Select
+  // Sync preset only when opening with a partner preset (avoids redundant state updates on normal open)
   useEffect(() => {
-    if (open && preset) {
+    if (!open) return;
+    if (preset) {
       setBillType(preset.billType);
       setPartnerId(preset.partnerId || '');
       const note = preset.promptNotes || '';
       setPromptNotes(note);
       lastAutoRuleRef.current = note.trim();
-    } else if (open && !preset) {
-      setBillType(getLastBillType());
+    } else {
+      const last = getLastBillType();
+      setBillType(prev => (prev === last ? prev : last));
     }
   }, [open, preset]);
 
@@ -217,25 +212,40 @@ export const BatchUploadDialog: React.FC<BatchUploadDialogProps> = React.memo(({
               <Label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
                 Target ERP Type
               </Label>
-              <Select
-                value={billType}
-                onValueChange={(val: 'OrderBills' | 'SalesBills') => {
-                  setBillType(val);
-                  setPartnerId('');
-                }}
-              >
-                <SelectTrigger className="h-9 rounded-xl text-xs font-semibold">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="rounded-xl">
-                  <SelectItem value="OrderBills" className="text-xs font-semibold">
-                    OrderBills (Purchase)
-                  </SelectItem>
-                  <SelectItem value="SalesBills" className="text-xs font-semibold">
-                    SalesBills (Sales)
-                  </SelectItem>
-                </SelectContent>
-              </Select>
+              <div className="grid grid-cols-2 gap-1.5 h-9 p-1 rounded-xl bg-muted/60 border border-input">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (billType !== 'OrderBills') {
+                      setBillType('OrderBills');
+                      setPartnerId('');
+                    }
+                  }}
+                  className={`rounded-lg text-xs font-semibold cursor-pointer ${
+                    billType === 'OrderBills'
+                      ? 'bg-background text-primary shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  OrderBills
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (billType !== 'SalesBills') {
+                      setBillType('SalesBills');
+                      setPartnerId('');
+                    }
+                  }}
+                  className={`rounded-lg text-xs font-semibold cursor-pointer ${
+                    billType === 'SalesBills'
+                      ? 'bg-background text-emerald-600 dark:text-emerald-400 shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  SalesBills
+                </button>
+              </div>
             </div>
 
             <div className="space-y-1.5">

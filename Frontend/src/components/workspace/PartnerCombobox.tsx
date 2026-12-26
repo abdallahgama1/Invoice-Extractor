@@ -24,24 +24,28 @@ export const PartnerCombobox: React.FC<PartnerComboboxProps> = ({
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [partnerList, setPartnerList] = useState<Partner[]>([]);
+  const [partnerList, setPartnerList] = useState<Partner[]>(() => getPartners(type));
   const [isAddingNew, setIsAddingNew] = useState(false);
   const [newName, setNewName] = useState('');
 
   const containerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Load partners on mount or open
+  // Sync when type changes or partners update
   const reloadPartners = React.useCallback(() => {
     setPartnerList(getPartners(type));
   }, [type]);
 
+  const prevTypeRef = useRef(type);
   useEffect(() => {
-    reloadPartners();
+    if (prevTypeRef.current !== type) {
+      prevTypeRef.current = type;
+      reloadPartners();
+    }
     const handleUpdate = () => reloadPartners();
     window.addEventListener(PARTNERS_UPDATED_EVENT, handleUpdate);
     return () => window.removeEventListener(PARTNERS_UPDATED_EVENT, handleUpdate);
-  }, [reloadPartners]);
+  }, [type, reloadPartners]);
 
   // Handle click outside
   useEffect(() => {
@@ -152,7 +156,7 @@ export const PartnerCombobox: React.FC<PartnerComboboxProps> = ({
 
       {/* Dropdown Popover */}
       {isOpen && (
-        <div className="absolute left-0 top-full mt-1.5 w-72 sm:w-80 bg-popover text-popover-foreground rounded-2xl border border-border shadow-xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-100 select-none">
+        <div className="absolute left-0 top-full mt-1.5 w-72 sm:w-80 bg-popover text-popover-foreground rounded-2xl border border-border shadow-xl z-50 overflow-hidden select-none">
           {/* Search Header */}
           <div className="p-2.5 border-b border-border bg-muted/40">
             <div className="relative">
@@ -193,7 +197,7 @@ export const PartnerCombobox: React.FC<PartnerComboboxProps> = ({
                   <div
                     key={`${p.type}-${p.code}`}
                     onClick={() => handleSelect(p.code)}
-                    className={`flex items-center justify-between p-2 rounded-xl cursor-pointer transition-all ${
+                    className={`flex items-center justify-between p-2 rounded-xl cursor-pointer ${
                       isSelected
                         ? 'bg-accent text-accent-foreground font-semibold'
                         : 'hover:bg-accent/50 text-foreground'
