@@ -519,7 +519,7 @@ export const useWorkspace = () => {
       const notices: string[] = [];
       if (data.auditCorrection?.improved) {
         notices.push(
-          `Auto-verified with ${data.auditCorrection.modelUsed} (diff reduced $${data.auditCorrection.beforeDiff} → $${data.auditCorrection.afterDiff})`
+          `Auto-verified with ${data.auditCorrection.modelUsed} (diff reduced ${data.auditCorrection.beforeDiff} → ${data.auditCorrection.afterDiff})`
         );
       }
       if (Number(data.appliedAliasCount) > 0) {

@@ -416,7 +416,7 @@ export const BatchUploadDialog: React.FC<BatchUploadDialogProps> = React.memo(({
                             </span>
                             <span>•</span>
                             <span className="font-mono tabular-nums font-semibold text-foreground">
-                              ${formatMoney(job.totalAmount ?? 0)}
+                              {formatMoney(job.totalAmount ?? 0)}
                             </span>
                             {job.detectedPartnerName && (
                               <>

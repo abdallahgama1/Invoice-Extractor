@@ -16,7 +16,7 @@ import { getDefaults, DEFAULTS_UPDATED_EVENT } from '@/services/defaultsService'
 import {
   Plus,
   Trash2,
-  DollarSign,
+  ReceiptText,
   Package,
   Layers,
   FileSpreadsheet,
@@ -142,7 +142,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
               disabled={disabled}
               onClick={(e) => onOpenFixMenu(index, item, e.currentTarget)}
               title="Suggested close matches in Master Product Sheet"
-              className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 cursor-pointer"
+              className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 focus:outline-none focus-visible:ring-1 focus-visible:ring-amber-400/60 cursor-pointer"
             >
               <Wand2 className="h-2.5 w-2.5" />
               Fix?
@@ -153,7 +153,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
               disabled={disabled}
               onClick={() => onOpenMasterSearch(index, item)}
               title="Search full Master Product Catalog"
-              className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-primary/12 text-primary border border-primary/25 hover:bg-primary/20 cursor-pointer"
+              className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-primary/12 text-primary border border-primary/25 hover:bg-primary/20 focus:outline-none focus-visible:ring-1 focus-visible:ring-primary/50 cursor-pointer"
             >
               <Search className="h-2.5 w-2.5" />
               Search
@@ -180,7 +180,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
           value={item.quantity}
           onChange={(e) => onCellChange(index, 'quantity', e.target.value)}
           disabled={disabled}
-          className="h-8 text-right bg-transparent border-transparent hover:border-border/80 focus:bg-background focus:border-ring text-[13px] font-mono tabular-nums font-medium text-foreground rounded-lg shadow-none"
+          className="h-8 px-2 text-right no-spinner bg-transparent border-transparent hover:border-border/80 focus:bg-background focus:border-ring text-[13px] font-mono tabular-nums font-medium text-foreground rounded-lg shadow-none"
         />
       </TableCell>
 
@@ -188,7 +188,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
         <div className="flex items-center justify-end gap-1.5">
           {hasPriceAlert && (
             <span
-              title={`Master Cost: $${formatMoney(costVal)} • Invoice: $${formatMoney(item.price)} (${priceDiffVal > 0 ? '+' : '-'}$${formatMoney(Math.abs(priceDiffVal))} / ${(pctDiff as number) > 0 ? '+' : ''}${(pctDiff as number).toFixed(1)}%)`}
+              title={`Master Cost: ${formatMoney(costVal)} • Invoice: ${formatMoney(item.price)} (${priceDiffVal > 0 ? '+' : '-'}${formatMoney(Math.abs(priceDiffVal))} / ${(pctDiff as number) > 0 ? '+' : ''}${(pctDiff as number).toFixed(1)}%)`}
               className={`shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums font-semibold border ${
                 isSevereIncrease
                   ? 'bg-rose-500/15 text-rose-500 dark:text-rose-400 border-rose-500/30'
@@ -208,13 +208,13 @@ const LineItemRow = React.memo<LineItemRowProps>(({
             value={item.price}
             onChange={(e) => onCellChange(index, 'price', e.target.value)}
             disabled={disabled}
-            className="h-8 w-24 text-right bg-transparent border-transparent hover:border-border/80 focus:bg-background focus:border-ring text-[13px] font-mono tabular-nums font-medium text-foreground rounded-lg shadow-none"
+            className="h-8 w-28 px-2 text-right no-spinner bg-transparent border-transparent hover:border-border/80 focus:bg-background focus:border-ring text-[13px] font-mono tabular-nums font-medium text-foreground rounded-lg shadow-none"
           />
         </div>
       </TableCell>
 
       <TableCell className="p-2 text-right pr-4 font-mono tabular-nums text-[13px] font-semibold align-middle text-foreground">
-        ${formatMoney(lineTotal)}
+        {formatMoney(lineTotal)}
       </TableCell>
 
       <TableCell className="p-2 text-center">
@@ -796,9 +796,9 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
               <TableHead className="w-[50px] text-center text-[11px] font-bold text-muted-foreground uppercase tracking-wider">#</TableHead>
               <TableHead className="w-[285px] text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Barcode / SKU</TableHead>
               <TableHead className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Product Description</TableHead>
-              <TableHead className="w-[90px] text-right text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Qty</TableHead>
-              <TableHead className="w-[155px] text-right text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Price ($)</TableHead>
-              <TableHead className="w-[120px] text-right text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Total ($)</TableHead>
+              <TableHead className="w-[96px] text-right pr-4 text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Qty</TableHead>
+              <TableHead className="w-[180px] text-right pr-4 text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Price</TableHead>
+              <TableHead className="w-[130px] text-right pr-4 text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Total</TableHead>
               <TableHead className="w-[48px]"></TableHead>
             </TableRow>
           </TableHeader>
@@ -895,10 +895,10 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
 
           {/* Grand Total */}
           <Badge variant="success" className="px-3.5 py-1.5 text-xs font-bold gap-1.5 rounded-xl">
-            <DollarSign className="h-3.5 w-3.5" />
+            <ReceiptText className="h-3.5 w-3.5" />
             <span>Total:</span>
             <span className="text-[13px] font-mono tabular-nums font-extrabold tracking-tight">
-              ${formatMoney(totalAmount)}
+              {formatMoney(totalAmount)}
             </span>
           </Badge>
 
@@ -909,21 +909,21 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
             return isMatch ? (
               <Badge
                 variant="outline"
-                title={`Extracted line totals match the printed invoice total ($${formatMoney(invoiceGrandTotal)})`}
+                title={`Extracted line totals match the printed invoice total (${formatMoney(invoiceGrandTotal)})`}
                 className="px-2.5 py-1.5 text-[11px] font-semibold gap-1.5 rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 font-mono tabular-nums"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>Matches Invoice (${formatMoney(invoiceGrandTotal)})</span>
+                <span>Matches Invoice ({formatMoney(invoiceGrandTotal)})</span>
               </Badge>
             ) : (
               <Badge
                 variant="outline"
-                title={`Printed invoice footer total is $${formatMoney(invoiceGrandTotal)} — difference of ${diff > 0 ? '+' : '-'}$${formatMoney(Math.abs(diff))} (check for missed rows, discounts, or tax)`}
+                title={`Printed invoice footer total is ${formatMoney(invoiceGrandTotal)} — difference of ${diff > 0 ? '+' : '-'}${formatMoney(Math.abs(diff))} (check for missed rows, discounts, or tax)`}
                 className="px-2.5 py-1.5 text-[11px] font-semibold gap-1.5 rounded-xl bg-amber-500/12 text-amber-600 dark:text-amber-300 border-amber-500/30 font-mono tabular-nums"
               >
                 <AlertTriangle className="h-3.5 w-3.5" />
                 <span>
-                  Invoice: ${formatMoney(invoiceGrandTotal)} (Diff: {diff > 0 ? '+' : '-'}${formatMoney(Math.abs(diff))})
+                  Invoice: {formatMoney(invoiceGrandTotal)} (Diff: {diff > 0 ? '+' : '-'}{formatMoney(Math.abs(diff))})
                 </span>
               </Badge>
             );
@@ -961,7 +961,7 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
                 className="w-full flex flex-col items-start gap-1 py-2 px-2.5 rounded-lg text-left hover:bg-accent hover:text-accent-foreground cursor-pointer"
               >
                 <div className="flex items-center justify-between w-full gap-2">
-                  <span className="font-mono font-bold text-xs text-primary">
+                  <span className="font-mono font-semibold text-xs text-foreground">
                     {sugg.barcode}
                   </span>
                   <div className="flex items-center gap-1.5">
@@ -970,7 +970,7 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
                     </span>
                     {sugg.cost_price > 0 && (
                       <span className="font-mono tabular-nums text-[10px] text-muted-foreground">
-                        ${formatMoney(sugg.cost_price)}
+                        {formatMoney(sugg.cost_price)}
                       </span>
                     )}
                   </div>
@@ -1103,7 +1103,7 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
             <span className="font-semibold">Learned alias</span>{' '}
             <span className="font-mono text-muted-foreground">{learnedToast.source}</span>
             <span className="mx-1.5 text-muted-foreground">→</span>
-            <span className="font-mono font-bold text-primary">{learnedToast.target}</span>
+            <span className="font-mono font-semibold text-foreground">{learnedToast.target}</span>
             <span className="ml-1.5 text-[11px] text-muted-foreground" dir="auto">
               ({learnedToast.scope})
             </span>

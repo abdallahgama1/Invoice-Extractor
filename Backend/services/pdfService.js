@@ -6,6 +6,7 @@ import {
   normalizeLocalBarcode,
   findExactOrCanonical,
 } from './masterSearchService.js';
+import { computeItemsSum, resolveBestPrintedTotal } from './aiService.js';
 
 const PAGES_PER_BATCH = 4;
 
@@ -619,6 +620,8 @@ export const extractPdfDeterministic = async (
   }
 
   const grandTotalNum = parseNumericCell(mapping.invoiceGrandTotal);
+  const subtotalNum = parseNumericCell(mapping.invoiceSubtotal);
+  const resolvedTotal = resolveBestPrintedTotal(computeItemsSum(items), grandTotalNum, subtotalNum);
 
   console.log(
     `[PDF Service] Deterministic X-column extraction parsed ${items.length} items across ${pdfInfo.pageCount} page(s) (cols=${columnCount}, math=${mathConsistent}/${mathChecked}).`
@@ -627,7 +630,7 @@ export const extractPdfDeterministic = async (
   return {
     invoiceDate: mapping.invoiceDate ? normalizeArabicNumerals(mapping.invoiceDate) : null,
     invoiceNumber: mapping.invoiceNumber ? normalizeArabicNumerals(mapping.invoiceNumber) : null,
-    invoiceGrandTotal: !isNaN(grandTotalNum) && grandTotalNum > 0 ? Number(grandTotalNum.toFixed(2)) : null,
+    invoiceGrandTotal: resolvedTotal,
     items,
     extractionMode: 'deterministic_pdf',
   };

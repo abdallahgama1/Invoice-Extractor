@@ -165,7 +165,7 @@ export const MasterSearchDialog: React.FC<MasterSearchDialogProps> = ({
               >
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono font-bold text-xs text-primary group-hover:underline">
+                    <span className="font-mono font-semibold text-xs text-foreground group-hover:underline">
                       {product.barcode}
                     </span>
                     {product.category && (
@@ -186,11 +186,11 @@ export const MasterSearchDialog: React.FC<MasterSearchDialogProps> = ({
                 <div className="shrink-0 flex items-center gap-3">
                   <div className="text-right">
                     <div className="text-[11px] font-mono tabular-nums font-bold text-foreground">
-                      Cost: ${formatMoney(product.cost_price || 0)}
+                      Cost: {formatMoney(product.cost_price || 0)}
                     </div>
                     {Number(product.selling_price) > 0 && (
                       <div className="text-[10px] font-mono tabular-nums text-muted-foreground">
-                        Sell: ${formatMoney(product.selling_price)}
+                        Sell: {formatMoney(product.selling_price)}
                       </div>
                     )}
                   </div>

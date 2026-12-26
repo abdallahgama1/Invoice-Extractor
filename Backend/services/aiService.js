@@ -24,6 +24,7 @@ const INVOICE_EXTRACTION_SCHEMA = {
     invoiceDate: { type: Type.STRING, nullable: true },
     invoiceNumber: { type: Type.STRING, nullable: true },
     invoiceGrandTotal: { type: Type.NUMBER, nullable: true },
+    invoiceSubtotal: { type: Type.NUMBER, nullable: true },
     items: {
       type: Type.ARRAY,
       items: {
@@ -57,6 +58,7 @@ const SPREADSHEET_MAPPING_SCHEMA = {
     invoiceNumber: { type: Type.STRING, nullable: true },
     invoiceDate: { type: Type.STRING, nullable: true },
     invoiceGrandTotal: { type: Type.NUMBER, nullable: true },
+    invoiceSubtotal: { type: Type.NUMBER, nullable: true },
   },
   required: [
     'canParseDeterministically',
@@ -408,7 +410,8 @@ export const detectSpreadsheetColumns = async (previewText, requestedModel = nul
     - totalCol: 0-based column index for multiplied line total where total ≈ quantity × unitPrice (-1 if absent).
     - invoiceNumber: short numeric/alphanumeric invoice serial ONLY from header lines (e.g. "7300007" or "INV-123" — NEVER concatenate customer/branch/supplier names), or null.
     - invoiceDate: invoice date in YYYY-MM-DD format if found, or null.
-    - invoiceGrandTotal: printed line-items subtotal (prefer the subtotal matching Σ line totals if both subtotal and post-discount/post-VAT totals appear in the footer), or null.
+    - invoiceGrandTotal: the FINAL payable grand total printed in the footer (e.g. "Total", "Grand Total", "الإجمالي النهائي", "الصافي شامل الضريبة" — after VAT/tax/discount), or null.
+    - invoiceSubtotal: the pre-VAT / pre-discount subtotal printed in the footer (e.g. "Sales subtotal amount", "Net amount", "الإجمالي قبل الضريبة") if a separate subtotal line appears alongside the final total, or null.
     - canParseDeterministically: set true if this is a clean columnar table where every product fits on one row and qty × unitPrice ≈ total; set false if the layout is irregular, multi-table, has wrapped multi-line descriptions, or applies complex per-line discount/VAT formulas.
     ${userNotesBlock}
   `;
@@ -471,7 +474,10 @@ export const extractInvoiceData = async (
     - Extract EVERY discovered line item sequence into a single flat JSON list without skipping any rows.
     - Look beyond initial table boundaries and ignore layout summary artifacts.
     - If multiple pages, images, or spreadsheet files are provided, aggregate all line items across all of them in sequential order into the single flat items list.
-    - Skip summary layout text blocks as line items, BUT capture the printed overall invoice total into "invoiceGrandTotal". If the final page has multiple summary lines (e.g., line-items subtotal before discount/VAT, discount, VAT, and net grand total — even if the labels are omitted), prefer the line-items subtotal that matches the sum of extracted line totals (or the single grand total if only one total appears).
+    - Skip summary layout text blocks as line items, BUT capture the printed footer totals accurately:
+      * Put the FINAL payable grand total (e.g. "Total", "Grand Total", "الإجمالي النهائي", "الصافي شامل الضريبة" — after any VAT/tax/discount) into "invoiceGrandTotal".
+      * If the footer ALSO prints a separate pre-VAT / pre-discount subtotal line (e.g. "Sales subtotal amount", "Net amount", "Subtotal", "الإجمالي قبل الضريبة"), put that number into "invoiceSubtotal" (otherwise null).
+      * Do NOT swap them — always put the final total in "invoiceGrandTotal" and the pre-VAT subtotal in "invoiceSubtotal".
     - Extract the master invoice date (YYYY-MM-DD) and a concise invoice serial number (digits/code ONLY, e.g. "7300007" or "INV-2026-01" — NEVER concatenate customer names, branch names, dates, or payment methods into invoiceNumber).
     - For each line item, strictly extract:
       * quantity (numeric only, no text suffixes)
@@ -502,12 +508,13 @@ export const extractInvoiceData = async (
     Extract all line items and details across all provided pages/images/spreadsheets of this invoice.
     CRITICAL: Convert ALL Eastern Arabic numerals (٠١٢٣٤٥٦٧٨٩) to standard ASCII English digits (0123456789) for all barcodes, quantities, totals, and invoice numbers.
     CRITICAL: Verify \`total ≈ quantity × unit_price\` on every row so \`total\` is always the multiplied line total, not the single-unit price.
-    CRITICAL: If the final page prints a subtotal / grand total of the line items, return it in \`invoiceGrandTotal\`.${userNotesBlock}
+    CRITICAL: If the final page prints a footer total, return the FINAL payable total in \`invoiceGrandTotal\` (and if a separate pre-VAT/pre-discount subtotal line is also printed, return it in \`invoiceSubtotal\`).${userNotesBlock}
     Return a raw JSON object with the following schema:
     {
       "invoiceDate": "YYYY-MM-DD",
       "invoiceNumber": "string (short invoice serial/code only, e.g. 7300007 — no customer/branch names)",
       "invoiceGrandTotal": number,
+      "invoiceSubtotal": number,
       "items": [
         {
           "barcode": "string (numeric/alphanumeric digits 0-9, never Eastern Arabic text)",
@@ -627,7 +634,16 @@ export const extractInvoiceData = async (
       parsedData.invoiceDate = normalizeArabicNumerals(parsedData.invoiceDate);
     }
     const rawGrand = parseSafeNumber(parsedData.invoiceGrandTotal);
-    parsedData.invoiceGrandTotal = !isNaN(rawGrand) && rawGrand > 0 ? Number(rawGrand.toFixed(2)) : null;
+    const rawSub = parseSafeNumber(parsedData.invoiceSubtotal);
+    const validGrand = !isNaN(rawGrand) && rawGrand > 0 ? Number(rawGrand.toFixed(2)) : null;
+    const validSub = !isNaN(rawSub) && rawSub > 0 ? Number(rawSub.toFixed(2)) : null;
+    parsedData.invoiceRawGrandTotal = validGrand;
+    parsedData.invoiceSubtotal = validSub;
+    parsedData.invoiceGrandTotal = resolveBestPrintedTotal(
+      computeItemsSum(parsedData.items || []),
+      validGrand,
+      validSub
+    );
 
     return parsedData;
   } catch (err) {
@@ -686,38 +702,71 @@ export const extractInvoiceDataBatched = async (
   const mergedItems = [];
   let invoiceDate = null;
   let invoiceNumber = null;
-  let invoiceGrandTotal = null;
+  let rawGrandTotal = null;
+  let rawSubtotal = null;
 
   for (const res of results) {
     if (!res) continue;
     if (!invoiceDate && res.invoiceDate) invoiceDate = res.invoiceDate;
     if (!invoiceNumber && res.invoiceNumber) invoiceNumber = res.invoiceNumber;
-    if (res.invoiceGrandTotal !== null && res.invoiceGrandTotal !== undefined) {
-      invoiceGrandTotal = res.invoiceGrandTotal; // Prefer final page footer total
+    const candidateGrand = res.invoiceRawGrandTotal ?? res.invoiceGrandTotal;
+    if (candidateGrand !== null && candidateGrand !== undefined) {
+      rawGrandTotal = candidateGrand; // Prefer final page footer total
+    }
+    if (res.invoiceSubtotal !== null && res.invoiceSubtotal !== undefined) {
+      rawSubtotal = res.invoiceSubtotal; // Prefer final page footer subtotal
     }
     if (Array.isArray(res.items)) {
       mergedItems.push(...res.items);
     }
   }
 
+  // Resolve against the FULL merged items sum across all pages (handles both ex-VAT and VAT-inclusive lines)
+  const invoiceGrandTotal = resolveBestPrintedTotal(
+    computeItemsSum(mergedItems),
+    rawGrandTotal,
+    rawSubtotal
+  );
+
   return {
     invoiceDate,
     invoiceNumber,
     invoiceGrandTotal,
+    invoiceSubtotal: rawSubtotal,
     items: mergedItems,
   };
 };
 
 // ---------------------------------------------------------------------------
-// Grand Total Mismatch Auto-Escalation Self-Check (with 14% VAT & Monotonic Guards)
+// Grand Total Mismatch Auto-Escalation Self-Check (with VAT & Monotonic Guards)
 // ---------------------------------------------------------------------------
 
 export const computeItemsSum = (items = []) =>
   items.reduce((sum, it) => sum + (Number(it.quantity) || 0) * (Number(it.price) || 0), 0);
 
 /**
+ * Deterministically picks whichever printed footer total (final Grand Total vs pre-VAT Subtotal)
+ * matches the invoice's line-item basis (VAT-inclusive lines match Grand Total; ex-VAT lines match Subtotal).
+ */
+export const resolveBestPrintedTotal = (sumLines, invoiceGrandTotal, invoiceSubtotal) => {
+  const grand = Number(invoiceGrandTotal);
+  const sub = Number(invoiceSubtotal);
+  const hasGrand = !isNaN(grand) && grand > 0;
+  const hasSub = !isNaN(sub) && sub > 0;
+
+  if (hasGrand && hasSub && Number(sumLines) > 0) {
+    const diffGrand = Math.abs(sumLines - grand);
+    const diffSub = Math.abs(sumLines - sub);
+    return Number((diffSub < diffGrand ? sub : grand).toFixed(2));
+  }
+  if (hasGrand) return Number(grand.toFixed(2));
+  if (hasSub) return Number(sub.toFixed(2));
+  return null;
+};
+
+/**
  * Determines whether an AI extraction warrants a single targeted verification/escalation pass.
- * Skips within-tolerance rounding (<= $1 or <= 0.5%) and Egyptian 14% VAT totals.
+ * Skips within-tolerance rounding (<= 1.0 or <= 0.5%) and Egyptian 14% VAT totals.
  */
 export const shouldTriggerGrandTotalAudit = (result) => {
   const items = Array.isArray(result?.items) ? result.items : [];
@@ -735,9 +784,13 @@ export const shouldTriggerGrandTotalAudit = (result) => {
     return { shouldVerify: false, reason: 'within_tolerance', sumLines, grandTotal, diff };
   }
 
-  // Egyptian 14% VAT guard: if grandTotal is ~1.14 * subtotal (or subtotal * 1.14), don't waste a retry
-  const vatTotal = sumLines * 1.14;
-  if (Math.abs(vatTotal - grandTotal) / grandTotal < 0.015) {
+  // Egyptian 14% VAT guard (checks both ex-VAT lines vs post-VAT footer and vice versa)
+  const vatOnSum = sumLines * 1.14;
+  const vatOnGrand = grandTotal * 1.14;
+  if (
+    Math.abs(vatOnSum - grandTotal) / grandTotal < 0.015 ||
+    (sumLines > 0 && Math.abs(vatOnGrand - sumLines) / sumLines < 0.015)
+  ) {
     return { shouldVerify: false, reason: 'likely_vat_14pct', sumLines, grandTotal, diff };
   }
 

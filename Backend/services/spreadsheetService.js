@@ -5,6 +5,7 @@ import {
   normalizeLocalBarcode,
   findExactOrCanonical,
 } from './masterSearchService.js';
+import { computeItemsSum, resolveBestPrintedTotal } from './aiService.js';
 
 const SUMMARY_KEYWORDS = [
   'الاجمالي',
@@ -232,6 +233,8 @@ export const extractSpreadsheetDeterministic = async (
   }
 
   const grandTotalNum = parseNumericCell(mapping.invoiceGrandTotal);
+  const subtotalNum = parseNumericCell(mapping.invoiceSubtotal);
+  const resolvedTotal = resolveBestPrintedTotal(computeItemsSum(items), grandTotalNum, subtotalNum);
 
   console.log(
     `[Spreadsheet Service] Deterministic extraction parsed ${items.length} items from ${allRows.length} rows.`
@@ -240,7 +243,7 @@ export const extractSpreadsheetDeterministic = async (
   return {
     invoiceDate: mapping.invoiceDate ? normalizeArabicNumerals(mapping.invoiceDate) : null,
     invoiceNumber: mapping.invoiceNumber ? normalizeArabicNumerals(mapping.invoiceNumber) : null,
-    invoiceGrandTotal: !isNaN(grandTotalNum) && grandTotalNum > 0 ? Number(grandTotalNum.toFixed(2)) : null,
+    invoiceGrandTotal: resolvedTotal,
     items,
   };
 };

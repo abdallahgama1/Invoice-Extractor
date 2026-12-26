@@ -419,7 +419,7 @@ export const DefaultsPage: React.FC = () => {
                       {alias.sourceBarcode}
                     </span>
                     <span className="text-muted-foreground">→</span>
-                    <span className="font-mono font-bold text-primary">
+                    <span className="font-mono font-semibold text-foreground">
                       {alias.targetBarcode}
                     </span>
                     <Badge variant="outline" className="text-[10px] py-0 px-1.5" dir="auto">
