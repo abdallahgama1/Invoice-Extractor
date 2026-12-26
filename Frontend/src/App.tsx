@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { Loader2, Layers } from 'lucide-react';
 import { useWorkspace, INVOICE_HISTORY_UPDATED_EVENT } from '@/hooks/useWorkspace';
 import { useBatchQueue } from '@/hooks/useBatchQueue';
@@ -65,38 +65,51 @@ function AppContent() {
   } = useWorkspace();
 
   // Load real history records from SQLite database
-  const refreshHistory = async () => {
+  const refreshHistory = useCallback(async () => {
     try {
       const data = await api.fetchHistoryList();
       setHistoryInvoices(data || []);
     } catch (err) {
       console.error('Failed to load history list:', err);
     }
-  };
+  }, []);
 
   useEffect(() => {
     refreshHistory();
     const handleHistoryUpdated = () => refreshHistory();
     window.addEventListener(INVOICE_HISTORY_UPDATED_EVENT, handleHistoryUpdated);
     return () => window.removeEventListener(INVOICE_HISTORY_UPDATED_EVENT, handleHistoryUpdated);
-  }, []);
+  }, [refreshHistory]);
 
-  const handleSelectView = (view: NavView) => {
+  const handleSelectView = useCallback((view: NavView) => {
     if (view === 'dashboard') {
       refreshHistory();
     }
     setCurrentView(view);
-  };
+  }, [refreshHistory]);
 
-  const openUploadDialog = (preset: UploadPresetContext | null = null) => {
+  const openUploadDialog = useCallback((preset: UploadPresetContext | null = null) => {
     setUploadPreset(preset);
     setIsBatchDialogOpen(true);
-  };
+  }, []);
 
-  const handleCreateBlankInvoice = () => {
+  const handleOpenDefaultUpload = useCallback(() => openUploadDialog(null), [openUploadDialog]);
+
+  const handleCreateBlankInvoice = useCallback(() => {
     createNewInvoice();
     setCurrentView('workspace');
-  };
+  }, [createNewInvoice]);
+
+  const handleBackToDashboard = useCallback(() => {
+    refreshHistory();
+    setCurrentView('dashboard');
+  }, [refreshHistory]);
+
+  const handleClearAndBack = useCallback(() => {
+    createNewInvoice();
+    refreshHistory();
+    setCurrentView('dashboard');
+  }, [createNewInvoice, refreshHistory]);
 
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
@@ -108,10 +121,10 @@ function AppContent() {
     }
   };
 
-  const handleSelectInvoice = (id: number) => {
+  const handleSelectInvoice = useCallback((id: number) => {
     loadHistoryItem(id);
     setCurrentView('workspace');
-  };
+  }, [loadHistoryItem]);
 
   const handleDeleteInvoice = async (id: number) => {
     if (!confirm('Are you sure you want to delete this invoice record?')) return;
@@ -270,8 +283,8 @@ function AppContent() {
               onBulkDeleteInvoices={handleBulkDeleteInvoices}
               onRefreshHistory={refreshHistory}
               historyInvoices={historyInvoices}
-              onUploadClick={() => openUploadDialog(null)}
-              onBatchUploadClick={() => openUploadDialog(null)}
+              onUploadClick={handleOpenDefaultUpload}
+              onBatchUploadClick={handleOpenDefaultUpload}
               onCreateBlankClick={handleCreateBlankInvoice}
               batchRunningCount={batchQueue.stats.queued + batchQueue.stats.extracting}
               searchQuery={searchQuery}
@@ -315,15 +328,8 @@ function AppContent() {
                 uiStatus={uiStatus}
                 saveStatus={saveStatus}
                 historyId={historyId}
-                onBackToDashboard={() => {
-                  refreshHistory();
-                  setCurrentView('dashboard');
-                }}
-                onClearWorkspace={() => {
-                  createNewInvoice();
-                  refreshHistory();
-                  setCurrentView('dashboard');
-                }}
+                onBackToDashboard={handleBackToDashboard}
+                onClearWorkspace={handleClearAndBack}
                 hasLineItems={lineItems.length > 0}
               />
 

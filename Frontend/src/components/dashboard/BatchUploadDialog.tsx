@@ -81,7 +81,7 @@ const formatSize = (bytes: number) => {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 };
 
-export const BatchUploadDialog: React.FC<BatchUploadDialogProps> = ({
+export const BatchUploadDialog: React.FC<BatchUploadDialogProps> = React.memo(({
   open,
   onOpenChange,
   preset = null,
@@ -499,4 +499,5 @@ export const BatchUploadDialog: React.FC<BatchUploadDialogProps> = ({
       </DialogContent>
     </Dialog>
   );
-};
+});
+BatchUploadDialog.displayName = 'BatchUploadDialog';

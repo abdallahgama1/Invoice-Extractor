@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useDeferredValue } from 'react';
 import {
   Building2,
   Search,
@@ -14,6 +14,8 @@ import {
   Phone,
   FileText,
   Sparkles,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import {
   getPartners,
@@ -56,12 +58,16 @@ interface PartnersPageProps {
 
 type TabType = 'all' | 'supplier' | 'customer' | 'agent';
 
-export const PartnersPage: React.FC<PartnersPageProps> = ({
+const PARTNERS_PAGE_SIZE = 50;
+
+export const PartnersPage: React.FC<PartnersPageProps> = React.memo(({
   onSelectPartnerForStudio,
 }) => {
   const [partners, setPartners] = useState<Partner[]>([]);
   const [activeTab, setActiveTab] = useState<TabType>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearch = useDeferredValue(searchQuery);
+  const [page, setPage] = useState(1);
   
   // Modal states
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -108,10 +114,10 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({
       list = list.filter(p => p.type === activeTab);
     }
 
-    if (!searchQuery.trim()) return list;
+    if (!deferredSearch.trim()) return list;
 
-    const qRaw = searchQuery.toLowerCase().trim();
-    const qNorm = normalizeArabic(searchQuery);
+    const qRaw = deferredSearch.toLowerCase().trim();
+    const qNorm = normalizeArabic(deferredSearch);
 
     return list.filter(p => {
       const matchCode = p.code.toLowerCase().includes(qRaw);
@@ -122,11 +128,23 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({
       const matchAiRule = p.aiPromptNotes && normalizeArabic(p.aiPromptNotes).includes(qNorm);
       return matchCode || matchNameRaw || matchNameNorm || matchPhone || matchNotes || matchAiRule;
     });
-  }, [partners, activeTab, searchQuery]);
+  }, [partners, activeTab, deferredSearch]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredPartners.length / PARTNERS_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+
+  useEffect(() => {
+    setPage(1);
+  }, [activeTab, deferredSearch]);
+
+  const paginatedPartners = useMemo(() => {
+    const start = (safePage - 1) * PARTNERS_PAGE_SIZE;
+    return filteredPartners.slice(start, start + PARTNERS_PAGE_SIZE);
+  }, [filteredPartners, safePage]);
 
   const handleSelectAll = (checked: boolean) => {
     if (checked) {
-      setSelectedPartnerIds(new Set(filteredPartners.map(p => `${p.code}-${p.type}`)));
+      setSelectedPartnerIds(new Set(paginatedPartners.map(p => `${p.code}-${p.type}`)));
     } else {
       setSelectedPartnerIds(new Set());
     }
@@ -367,10 +385,10 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({
                 <TableHead className="w-12 text-center p-0 align-middle">
                   <input
                     type="checkbox"
-                    checked={filteredPartners.length > 0 && selectedPartnerIds.size === filteredPartners.length}
+                    checked={paginatedPartners.length > 0 && paginatedPartners.every(p => selectedPartnerIds.has(`${p.code}-${p.type}`))}
                     onChange={(e) => handleSelectAll(e.target.checked)}
                     className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary accent-primary cursor-pointer translate-y-[2px]"
-                    title="Select All"
+                    title="Select All on Page"
                   />
                 </TableHead>
                 <TableHead className="w-14 font-semibold text-xs">#</TableHead>
@@ -399,7 +417,8 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({
                   </TableCell>
                 </TableRow>
               ) : (
-                filteredPartners.map((partner, idx) => {
+                paginatedPartners.map((partner, idx) => {
+                  const globalIdx = (safePage - 1) * PARTNERS_PAGE_SIZE + idx;
                   const id = `${partner.code}-${partner.type}`;
                   return (
                     <TableRow key={id} className={`transition-colors group ${selectedPartnerIds.has(id) ? 'bg-primary/5' : 'hover:bg-muted/40'}`}>
@@ -412,7 +431,7 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({
                         />
                       </TableCell>
                       <TableCell className="text-muted-foreground font-mono text-xs">
-                        {String(idx + 1).padStart(2, '0')}
+                        {String(globalIdx + 1).padStart(2, '0')}
                       </TableCell>
 
                     <TableCell>
@@ -528,6 +547,44 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({
             </TableBody>
           </Table>
         </div>
+
+        {/* Pagination Footer */}
+        {filteredPartners.length > PARTNERS_PAGE_SIZE && (
+          <div className="px-4 py-3 border-t border-border bg-muted/20 flex items-center justify-between text-xs">
+            <span className="text-muted-foreground">
+              Showing{' '}
+              <strong className="text-foreground font-mono">
+                {(safePage - 1) * PARTNERS_PAGE_SIZE + 1}–{Math.min(safePage * PARTNERS_PAGE_SIZE, filteredPartners.length)}
+              </strong>{' '}
+              of <strong className="text-foreground font-mono">{filteredPartners.length}</strong> partners
+            </span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={safePage <= 1}
+                onClick={() => setPage(p => Math.max(1, p - 1))}
+                className="h-7 px-2.5 rounded-lg text-xs gap-1"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                Prev
+              </Button>
+              <Badge variant="secondary" className="font-mono text-[11px] px-2.5 py-1">
+                {safePage} / {totalPages}
+              </Badge>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                className="h-7 px-2.5 rounded-lg text-xs gap-1"
+              >
+                Next
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </div>
+        )}
       </Card>
 
       {/* 3. Add / Edit Partner Dialog (Shadcn Dialog) */}
@@ -761,7 +818,7 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({
           <DialogHeader className="text-center sm:text-center space-y-1">
             <DialogTitle className="text-sm font-bold">Reset to ERP Defaults?</DialogTitle>
             <DialogDescription className="text-xs">
-              This will restore the original 114 Suppliers and 24 Customers from the ERP seed tables. Any custom changes will be reverted.
+              This will restore the original ERP seed partners. Any custom changes will be reverted.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="sm:justify-center gap-2 pt-2">
@@ -786,4 +843,5 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({
       </Dialog>
     </div>
   );
-};
+});
+PartnersPage.displayName = 'PartnersPage';

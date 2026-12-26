@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useDeferredValue } from 'react';
 import {
   Calendar,
   Trash2,
@@ -10,6 +10,8 @@ import {
   FileEdit,
   Sparkles,
   Plus,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { getPartners, PARTNERS_UPDATED_EVENT } from '@/services/partnerService';
 import { Button } from '@/components/ui/button';
@@ -50,7 +52,9 @@ interface IncircleDashboardProps {
   searchQuery?: string;
 }
 
-export const IncircleDashboard: React.FC<IncircleDashboardProps> = ({
+const DASHBOARD_PAGE_SIZE = 40;
+
+export const IncircleDashboard: React.FC<IncircleDashboardProps> = React.memo(({
   onSelectInvoice,
   onDeleteInvoice,
   onBulkDeleteInvoices,
@@ -64,6 +68,8 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = ({
   const [filterType, setFilterType] = useState<'ALL' | 'OrderBills' | 'SalesBills'>('ALL');
   const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<Set<number>>(new Set());
   const [partnerVersion, setPartnerVersion] = useState(0);
+  const [page, setPage] = useState(1);
+  const deferredSearch = useDeferredValue(searchQuery);
 
   useEffect(() => {
     const onUpdated = () => setPartnerVersion(v => v + 1);
@@ -97,8 +103,8 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = ({
         if (itemType !== filterType) return false;
       }
 
-      // Search query (from global search)
-      const q = (searchQuery || '').trim().toLowerCase();
+      // Search query (deferred so header typing stays 60fps)
+      const q = (deferredSearch || '').trim().toLowerCase();
       if (!q) return true;
 
       const num = (item.invoice_number || '').toLowerCase();
@@ -116,11 +122,23 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = ({
         type.includes(q)
       );
     });
-  }, [historyInvoices, filterType, searchQuery, partnerMap]);
+  }, [historyInvoices, filterType, deferredSearch, partnerMap]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredInvoices.length / DASHBOARD_PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filterType, deferredSearch]);
+
+  const paginatedInvoices = useMemo(() => {
+    const start = (safePage - 1) * DASHBOARD_PAGE_SIZE;
+    return filteredInvoices.slice(start, start + DASHBOARD_PAGE_SIZE);
+  }, [filteredInvoices, safePage]);
 
   const handleSelectAll = (checked: boolean) => {
     if (checked) {
-      setSelectedInvoiceIds(new Set(filteredInvoices.map(inv => inv.id)));
+      setSelectedInvoiceIds(new Set(paginatedInvoices.map(inv => inv.id)));
     } else {
       setSelectedInvoiceIds(new Set());
     }
@@ -243,10 +261,10 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = ({
                 <TableHead className="w-12 text-center p-0 align-middle">
                   <input
                     type="checkbox"
-                    checked={filteredInvoices.length > 0 && selectedInvoiceIds.size === filteredInvoices.length}
+                    checked={paginatedInvoices.length > 0 && paginatedInvoices.every(inv => selectedInvoiceIds.has(inv.id))}
                     onChange={(e) => handleSelectAll(e.target.checked)}
                     className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary accent-primary cursor-pointer translate-y-[2px]"
-                    title="Select All"
+                    title="Select All on Page"
                   />
                 </TableHead>
                 <TableHead className="w-14 font-semibold text-xs">#</TableHead>
@@ -288,7 +306,8 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = ({
                   </TableCell>
                 </TableRow>
               ) : (
-                filteredInvoices.map((inv, idx) => {
+                paginatedInvoices.map((inv, idx) => {
+                  const globalIdx = (safePage - 1) * DASHBOARD_PAGE_SIZE + idx;
                   const actualBillType = (inv.bill_type === 'SalesBills' ? 'SalesBills' : 'OrderBills') as 'OrderBills' | 'SalesBills';
                   const isOrder = actualBillType === 'OrderBills';
                   const displayDate = inv.invoice_date || (inv.created_at ? inv.created_at.split(' ')[0] : '—');
@@ -308,7 +327,7 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = ({
                         />
                       </TableCell>
                       <TableCell className="text-muted-foreground font-mono text-xs">
-                        {String(idx + 1).padStart(2, '0')}
+                        {String(globalIdx + 1).padStart(2, '0')}
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-col">
@@ -415,7 +434,46 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = ({
             </TableBody>
           </Table>
         </div>
+
+        {/* Pagination Footer */}
+        {filteredInvoices.length > DASHBOARD_PAGE_SIZE && (
+          <div className="px-4 py-3 border-t border-border bg-muted/20 flex items-center justify-between text-xs">
+            <span className="text-muted-foreground">
+              Showing{' '}
+              <strong className="text-foreground font-mono">
+                {(safePage - 1) * DASHBOARD_PAGE_SIZE + 1}–{Math.min(safePage * DASHBOARD_PAGE_SIZE, filteredInvoices.length)}
+              </strong>{' '}
+              of <strong className="text-foreground font-mono">{filteredInvoices.length}</strong> invoices
+            </span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={safePage <= 1}
+                onClick={() => setPage(p => Math.max(1, p - 1))}
+                className="h-7 px-2.5 rounded-lg text-xs gap-1"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                Prev
+              </Button>
+              <Badge variant="secondary" className="font-mono text-[11px] px-2.5 py-1">
+                {safePage} / {totalPages}
+              </Badge>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                className="h-7 px-2.5 rounded-lg text-xs gap-1"
+              >
+                Next
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </div>
+        )}
       </Card>
     </div>
   );
-};
+});
+IncircleDashboard.displayName = 'IncircleDashboard';

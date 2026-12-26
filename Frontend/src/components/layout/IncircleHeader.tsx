@@ -10,7 +10,7 @@ interface IncircleHeaderProps {
   onSearchChange?: (val: string) => void;
 }
 
-export const IncircleHeader: React.FC<IncircleHeaderProps> = ({
+export const IncircleHeader: React.FC<IncircleHeaderProps> = React.memo(({
   searchQuery = '',
   onSearchChange,
 }) => {
@@ -56,4 +56,5 @@ export const IncircleHeader: React.FC<IncircleHeaderProps> = ({
       </div>
     </header>
   );
-};
+});
+IncircleHeader.displayName = 'IncircleHeader';

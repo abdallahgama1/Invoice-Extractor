@@ -19,7 +19,7 @@ interface IncircleSidebarProps {
   className?: string;
 }
 
-export const IncircleSidebar: React.FC<IncircleSidebarProps> = ({
+export const IncircleSidebar: React.FC<IncircleSidebarProps> = React.memo(({
   currentView,
   onSelectView,
   invoiceCount = 0,
@@ -140,4 +140,5 @@ export const IncircleSidebar: React.FC<IncircleSidebarProps> = ({
       </div>
     </aside>
   );
-};
+});
+IncircleSidebar.displayName = 'IncircleSidebar';

@@ -17,7 +17,7 @@ import {
 
 export const INVOICE_HISTORY_UPDATED_EVENT = 'invoice_history_updated';
 
-export type UiStatus = 'idle' | 'extracting' | 'compiling' | 'error';
+export type UiStatus = 'idle' | 'loading' | 'extracting' | 'compiling' | 'error';
 
 export interface LineItem {
   id?: string;
@@ -180,8 +180,17 @@ export const useWorkspace = () => {
 
   // Track if metadata was just loaded from history to avoid unnecessary initial sync
   const isLoadedRef = useRef<boolean>(false);
+  const saveStatusRef = useRef<'idle' | 'saving' | 'saved'>('idle');
+  const lastValidatedSigRef = useRef<string>('');
   const promptNotesRef = useRef<string>(promptNotes);
   const lastAutoFilledRuleRef = useRef<string>('');
+
+  const updateSaveStatus = useCallback((next: 'idle' | 'saving' | 'saved') => {
+    if (saveStatusRef.current !== next) {
+      saveStatusRef.current = next;
+      setSaveStatus(next);
+    }
+  }, []);
 
   useEffect(() => {
     promptNotesRef.current = promptNotes;
@@ -305,7 +314,7 @@ export const useWorkspace = () => {
       return;
     }
 
-    setSaveStatus('saving');
+    updateSaveStatus('saving');
 
     const timer = setTimeout(async () => {
       try {
@@ -335,7 +344,7 @@ export const useWorkspace = () => {
           isLoadedRef.current = true;
           lastSyncedMetadataSigRef.current = metadataSignature;
           setHistoryId(created.id);
-          setSaveStatus('saved');
+          updateSaveStatus('saved');
 
           window.dispatchEvent(new CustomEvent(INVOICE_HISTORY_UPDATED_EVENT, {
             detail: { id: created.id, bill_type: metadata.billType }
@@ -354,7 +363,7 @@ export const useWorkspace = () => {
           });
 
           lastSyncedMetadataSigRef.current = metadataSignature;
-          setSaveStatus('saved');
+          updateSaveStatus('saved');
 
           // Only trigger a full Dashboard history list refetch when header metadata changed
           if (metadataChanged) {
@@ -365,12 +374,12 @@ export const useWorkspace = () => {
         }
       } catch (err) {
         console.error('Failed to auto-sync invoice changes:', err);
-        setSaveStatus('idle');
+        updateSaveStatus('idle');
       }
     }, 1000);
 
     return () => clearTimeout(timer);
-  }, [historyId, metadataSignature, persistedItemsSignature]);
+  }, [historyId, metadataSignature, persistedItemsSignature, updateSaveStatus]);
 
   // Reset workspace to clean "Create New Invoice" view without touching the database
   const createNewInvoice = () => {
@@ -479,6 +488,9 @@ export const useWorkspace = () => {
 
       // Batch all hydrated state updates synchronously after awaits so auto-save skips this hydration render
       isLoadedRef.current = true;
+      lastValidatedSigRef.current = formattedItems
+        .map(item => `${item.barcode?.trim() || ''}::${item.barcode?.trim() ? '' : (item.product_name?.trim() || '')}`)
+        .join('|');
       setHistoryId(newHistoryId);
       setInvoiceGrandTotal(extractedGrandTotal);
       setLineItems(formattedItems);
@@ -501,7 +513,7 @@ export const useWorkspace = () => {
         invoiceDate: data.invoiceDate || prev.invoiceDate,
       }));
 
-      setSaveStatus('saved');
+      updateSaveStatus('saved');
 
       // Surface concise intelligence feedback when auto-verification or learned aliases helped
       const notices: string[] = [];
@@ -530,7 +542,7 @@ export const useWorkspace = () => {
 
   const loadHistoryItem = async (id: number) => {
     try {
-      setUiStatus('extracting');
+      setUiStatus('loading');
       setErrorMessage(null);
 
       const data = await api.fetchHistoryDetail(id);
@@ -569,6 +581,9 @@ export const useWorkspace = () => {
 
       // Batch all hydrated state updates synchronously after awaits so auto-save skips this hydration render
       isLoadedRef.current = true;
+      lastValidatedSigRef.current = loadedItems
+        .map(item => `${item.barcode?.trim() || ''}::${item.barcode?.trim() ? '' : (item.product_name?.trim() || '')}`)
+        .join('|');
       setHistoryId(data.id);
       if (data.metadata) {
         setMetadata(prev => ({
@@ -612,7 +627,7 @@ export const useWorkspace = () => {
       }
 
       isLoadedRef.current = true;
-      setSaveStatus('saved');
+      updateSaveStatus('saved');
       setUiStatus('idle');
     } catch (err: any) {
       console.error(err);
@@ -731,7 +746,7 @@ export const useWorkspace = () => {
       link.remove();
 
       // Notify history list of generated status
-      setSaveStatus('saved');
+      updateSaveStatus('saved');
       window.dispatchEvent(new CustomEvent(INVOICE_HISTORY_UPDATED_EVENT));
 
       setUiStatus('idle');
@@ -777,12 +792,18 @@ export const useWorkspace = () => {
   }, [validateAllPrices]);
 
   // Auto-validate barcodes live whenever barcodes are edited or rows with missing barcodes change
-  const validationSignature = lineItems
-    .map(item => `${item.barcode?.trim() || ''}::${item.barcode?.trim() ? '' : (item.product_name?.trim() || '')}`)
-    .join('|');
+  const validationSignature = useMemo(
+    () =>
+      lineItems
+        .map(item => `${item.barcode?.trim() || ''}::${item.barcode?.trim() ? '' : (item.product_name?.trim() || '')}`)
+        .join('|'),
+    [lineItems]
+  );
   useEffect(() => {
     if (lineItems.length === 0) return;
+    if (validationSignature === lastValidatedSigRef.current) return;
     const timer = setTimeout(() => {
+      lastValidatedSigRef.current = validationSignature;
       validateAllPrices();
     }, 350);
     return () => clearTimeout(timer);
@@ -830,6 +851,9 @@ export const useWorkspace = () => {
           : null;
 
       isLoadedRef.current = true;
+      lastValidatedSigRef.current = formattedItems
+        .map(item => `${item.barcode?.trim() || ''}::${item.barcode?.trim() ? '' : (item.product_name?.trim() || '')}`)
+        .join('|');
       setInvoiceGrandTotal(extractedGrandTotal);
       setLineItems(formattedItems);
 
@@ -841,7 +865,7 @@ export const useWorkspace = () => {
         invoiceDate: data.invoiceDate || prev.invoiceDate,
       }));
 
-      setSaveStatus('saved');
+      updateSaveStatus('saved');
       window.dispatchEvent(new CustomEvent(INVOICE_HISTORY_UPDATED_EVENT));
       setUiStatus('idle');
     } catch (err: any) {

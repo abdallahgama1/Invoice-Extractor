@@ -27,7 +27,7 @@ interface ControlPanelProps {
   hasLineItems?: boolean;
 }
 
-export const ControlPanel: React.FC<ControlPanelProps> = ({ 
+export const ControlPanel: React.FC<ControlPanelProps> = React.memo(({ 
   metadata, 
   setMetadata, 
   uiStatus,
@@ -361,4 +361,5 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       )}
     </Card>
   );
-};
+});
+ControlPanel.displayName = 'ControlPanel';

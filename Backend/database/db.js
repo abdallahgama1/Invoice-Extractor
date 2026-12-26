@@ -77,6 +77,7 @@ export const initDB = () => {
     )
   `;
   db.exec(createAliasesTableQuery);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_history_created_at ON invoice_history(created_at DESC)`);
 
   // Migration: add f_date and prompt_notes columns if they don't exist (for existing databases)
   try {

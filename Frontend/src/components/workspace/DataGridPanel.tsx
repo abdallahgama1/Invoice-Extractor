@@ -1,18 +1,10 @@
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-} from '@/components/ui/dropdown-menu';
 import type { LineItem, ActivePartnerInfo } from '@/hooks/useWorkspace';
 import {
   saveBarcodeAlias,
@@ -45,6 +37,9 @@ import { ImagePanel } from '@/components/workspace/ImagePanel';
 import { MasterSearchDialog } from '@/components/workspace/MasterSearchDialog';
 import { normalizeArabicNumerals, normalizeLocalBarcode } from '@/lib/utils';
 
+const ROW_HEIGHT = 49;
+const VIRTUAL_OVERSCAN = 10;
+
 const getPriceVariancePct = (item: LineItem): number | null => {
   if (item.masterFound !== true) return null;
   const cost = Number(item.costPrice);
@@ -52,6 +47,13 @@ const getPriceVariancePct = (item: LineItem): number | null => {
   if (!cost || cost <= 0 || !price || price <= 0) return null;
   return ((price - cost) / cost) * 100;
 };
+
+interface FixMenuState {
+  index: number;
+  item: LineItem;
+  top: number;
+  left: number;
+}
 
 interface LineItemRowProps {
   item: LineItem;
@@ -62,7 +64,7 @@ interface LineItemRowProps {
   onSelectRow: (index: number, checked: boolean) => void;
   onCellChange: (index: number, field: keyof LineItem, value: string) => void;
   onDeleteRow: (index: number) => void;
-  onApplySuggestion: (index: number, suggestion: MasterSuggestion) => void;
+  onOpenFixMenu: (index: number, item: LineItem, anchorEl: HTMLElement) => void;
   onOpenMasterSearch: (index: number, item: LineItem) => void;
 }
 
@@ -75,7 +77,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
   onSelectRow,
   onCellChange,
   onDeleteRow,
-  onApplySuggestion,
+  onOpenFixMenu,
   onOpenMasterSearch,
 }) => {
   const lineTotal = (Number(item.quantity) || 0) * (Number(item.price) || 0);
@@ -93,7 +95,8 @@ const LineItemRow = React.memo<LineItemRowProps>(({
 
   return (
     <TableRow
-      className={`transition-colors group ${
+      style={{ height: `${ROW_HEIGHT}px` }}
+      className={`group ${
         isNotFound
           ? 'bg-rose-500/10 hover:bg-rose-500/15'
           : isSelected
@@ -101,7 +104,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
           : 'hover:bg-muted/40'
       }`}
     >
-      <TableCell className="p-2.5 text-center">
+      <TableCell className="p-2 text-center">
         <input
           type="checkbox"
           checked={isSelected}
@@ -109,7 +112,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
           className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary accent-primary cursor-pointer translate-y-[2px]"
         />
       </TableCell>
-      <TableCell className={`p-2.5 text-center text-xs font-mono ${isNotFound ? 'text-rose-600 dark:text-rose-400 font-bold' : 'text-muted-foreground'}`}>
+      <TableCell className={`p-2 text-center text-xs font-mono ${isNotFound ? 'text-rose-600 dark:text-rose-400 font-bold' : 'text-muted-foreground'}`}>
         {String(index + 1).padStart(2, '0')}
       </TableCell>
 
@@ -120,7 +123,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
             onChange={(e) => onCellChange(index, 'barcode', e.target.value)}
             disabled={disabled}
             placeholder="Barcode..."
-            className={`h-8 bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring transition-all text-xs font-mono font-medium placeholder:text-muted-foreground/40 rounded-lg shadow-none ${
+            className={`h-8 bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring text-xs font-mono font-medium placeholder:text-muted-foreground/40 rounded-lg shadow-none ${
               isNotFound ? 'text-rose-600 dark:text-rose-400 font-bold' : 'text-primary'
             }`}
           />
@@ -134,70 +137,23 @@ const LineItemRow = React.memo<LineItemRowProps>(({
             </span>
           )}
           {hasSuggestions ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  disabled={disabled}
-                  title="Suggested close matches in Master Product Sheet"
-                  className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35 hover:bg-amber-500/25 transition-colors cursor-pointer"
-                >
-                  <Wand2 className="h-2.5 w-2.5" />
-                  Fix?
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-80">
-                <DropdownMenuLabel className="flex items-center gap-1.5 text-[11px] text-primary">
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Did you mean? (Click to apply)
-                </DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                {suggestions!.map((sugg) => (
-                  <DropdownMenuItem
-                    key={sugg.barcode}
-                    onClick={() => onApplySuggestion(index, sugg)}
-                    className="flex flex-col items-start gap-1 py-2 px-2.5"
-                  >
-                    <div className="flex items-center justify-between w-full gap-2">
-                      <span className="font-mono font-bold text-xs text-primary">
-                        {sugg.barcode}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                          {sugg.reason}
-                        </span>
-                        {sugg.cost_price > 0 && (
-                          <span className="font-mono text-[10px] text-muted-foreground">
-                            ${Number(sugg.cost_price).toFixed(2)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <span
-                      dir="auto"
-                      className="text-[11px] text-muted-foreground line-clamp-1 w-full text-left"
-                    >
-                      {sugg.item_name || 'Unnamed item'}
-                    </span>
-                  </DropdownMenuItem>
-                ))}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={() => onOpenMasterSearch(index, item)}
-                  className="flex items-center gap-2 py-2 px-2.5 text-primary font-semibold"
-                >
-                  <Search className="h-3.5 w-3.5" />
-                  <span>Search all Master Products...</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={(e) => onOpenFixMenu(index, item, e.currentTarget)}
+              title="Suggested close matches in Master Product Sheet"
+              className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35 hover:bg-amber-500/25 cursor-pointer"
+            >
+              <Wand2 className="h-2.5 w-2.5" />
+              Fix?
+            </button>
           ) : isNotFound ? (
             <button
               type="button"
               disabled={disabled}
               onClick={() => onOpenMasterSearch(index, item)}
               title="Search full Master Product Catalog"
-              className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-primary/10 text-primary border border-primary/25 hover:bg-primary/20 transition-colors cursor-pointer"
+              className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-primary/10 text-primary border border-primary/25 hover:bg-primary/20 cursor-pointer"
             >
               <Search className="h-2.5 w-2.5" />
               Search
@@ -212,7 +168,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
           onChange={(e) => onCellChange(index, 'product_name', e.target.value)}
           disabled={disabled}
           placeholder="Item description..."
-          className={`h-8 bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring transition-all text-xs font-medium placeholder:text-muted-foreground/40 rounded-lg shadow-none ${
+          className={`h-8 bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring text-xs font-medium placeholder:text-muted-foreground/40 rounded-lg shadow-none ${
             isNotFound ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'
           }`}
         />
@@ -225,7 +181,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
           value={item.quantity}
           onChange={(e) => onCellChange(index, 'quantity', e.target.value)}
           disabled={disabled}
-          className={`h-8 text-right bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring transition-all text-xs font-semibold rounded-lg shadow-none ${
+          className={`h-8 text-right bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring text-xs font-semibold rounded-lg shadow-none ${
             isNotFound ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'
           }`}
         />
@@ -255,7 +211,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
             value={item.price}
             onChange={(e) => onCellChange(index, 'price', e.target.value)}
             disabled={disabled}
-            className={`h-8 w-24 text-right bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring transition-all text-xs font-semibold rounded-lg shadow-none ${
+            className={`h-8 w-24 text-right bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring text-xs font-semibold rounded-lg shadow-none ${
               isNotFound ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'
             }`}
           />
@@ -273,7 +229,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
           onClick={() => onDeleteRow(index)}
           disabled={disabled}
           title="Delete line item"
-          className="opacity-0 group-hover:opacity-100 transition-opacity h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg"
+          className="opacity-0 group-hover:opacity-100 h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg"
         >
           <Trash2 className="h-3.5 w-3.5" />
         </Button>
@@ -303,17 +259,17 @@ interface DataGridPanelProps {
   onRevalidateMaster?: () => void;
 }
 
-export const DataGridPanel: React.FC<DataGridPanelProps> = ({ 
-  lineItems, 
-  setLineItems, 
-  uiStatus, 
+export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
+  lineItems,
+  setLineItems,
+  uiStatus,
   billType = 'OrderBills',
   invoiceGrandTotal = null,
   activePartner = null,
   onSavePartnerRule,
-  sourceImageUrl, 
-  sourceImageUrls = [], 
-  activeImageIndex = 0, 
+  sourceImageUrl,
+  sourceImageUrls = [],
+  activeImageIndex = 0,
   onSelectImageIndex,
   onFileUpload,
   onExportClick,
@@ -328,11 +284,19 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
     lineItemsRef.current = lineItems;
   }, [lineItems]);
 
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const rafScrollRef = useRef<number | null>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(600);
+
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
   const [gridFilter, setGridFilter] = useState<'all' | 'missing' | 'price-alerts'>('all');
   const [priceVarianceThresholdPct, setPriceVarianceThresholdPct] = useState<number>(
     () => getDefaults().priceVarianceThresholdPct ?? 5
   );
+  const [openFixMenu, setOpenFixMenu] = useState<FixMenuState | null>(null);
+  const fixMenuRef = useRef<HTMLDivElement>(null);
+
   const [masterSearchTarget, setMasterSearchTarget] = useState<{
     index: number;
     initialQuery: string;
@@ -359,11 +323,55 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
     return () => window.removeEventListener(DEFAULTS_UPDATED_EVENT, handleDefaultsUpdated);
   }, []);
 
+  // Measure scroll viewport for lightweight virtual row windowing
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const updateHeight = () => {
+      if (el.clientHeight > 0) setViewportHeight(el.clientHeight);
+    };
+    updateHeight();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateHeight);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+  }, []);
+
+  // Close the single lazy Fix? popover on outside click or Escape
+  useEffect(() => {
+    if (!openFixMenu) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (fixMenuRef.current && !fixMenuRef.current.contains(e.target as Node)) {
+        setOpenFixMenu(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenFixMenu(null);
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openFixMenu]);
+
+  const handleTableScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    const nextTop = e.currentTarget.scrollTop;
+    if (openFixMenu) setOpenFixMenu(null);
+    if (rafScrollRef.current !== null) return;
+    rafScrollRef.current = window.requestAnimationFrame(() => {
+      rafScrollRef.current = null;
+      setScrollTop(nextTop);
+    });
+  }, [openFixMenu]);
+
   const handleCellChange = useCallback((index: number, field: keyof LineItem, value: string) => {
     setLineItems(prev => {
       const newItems = [...prev];
       const item = { ...newItems[index] };
-      
+
       if (field === 'price' || field === 'quantity') {
         const normalized = normalizeArabicNumerals(value);
         const num = parseFloat(normalized);
@@ -373,7 +381,7 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
       } else {
         (item as any)[field] = value;
       }
-      
+
       newItems[index] = item;
       return newItems;
     });
@@ -381,6 +389,7 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
 
   const handleApplySuggestion = useCallback((index: number, suggestion: MasterSuggestion) => {
     const oldBarcode = (lineItemsRef.current[index]?.barcode || '').trim();
+    setOpenFixMenu(null);
     setLineItems(prev => {
       const newItems = [...prev];
       const current = newItems[index];
@@ -437,7 +446,18 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
     }
   };
 
+  const handleOpenFixMenu = useCallback((index: number, item: LineItem, anchorEl: HTMLElement) => {
+    const rect = anchorEl.getBoundingClientRect();
+    const menuWidth = 320;
+    const menuEstHeight = 250;
+    const left = Math.min(rect.left, Math.max(8, window.innerWidth - menuWidth - 12));
+    const openUp = rect.bottom + menuEstHeight > window.innerHeight - 12;
+    const top = openUp ? Math.max(12, rect.top - menuEstHeight) : rect.bottom + 6;
+    setOpenFixMenu(prev => (prev && prev.index === index ? null : { index, item, top, left }));
+  }, []);
+
   const handleOpenMasterSearch = useCallback((index: number, item: LineItem) => {
+    setOpenFixMenu(null);
     const initialQuery = (item.product_name || item.barcode || '').trim();
     const rowLabel = `Row #${index + 1}${item.barcode ? ` (${item.barcode})` : ''}`;
     setMasterSearchTarget({ index, initialQuery, rowLabel });
@@ -516,8 +536,8 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
     }
   };
 
-  const images = sourceImageUrls && sourceImageUrls.length > 0 
-    ? sourceImageUrls 
+  const images = sourceImageUrls && sourceImageUrls.length > 0
+    ? sourceImageUrls
     : (sourceImageUrl ? [sourceImageUrl] : []);
   const hasImages = images.length > 0;
 
@@ -553,6 +573,14 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
     }
   }, [gridFilter, notFoundCount, priceAlertCount]);
 
+  // Reset scroll to top when filter changes
+  useEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+      setScrollTop(0);
+    }
+  }, [gridFilter]);
+
   // Preserve original array indices when filtered so edits/deletes/fixes always target the exact underlying row
   const visibleRows = useMemo(() => {
     const minThreshold = priceVarianceThresholdPct <= 0 ? 0.01 : priceVarianceThresholdPct;
@@ -568,6 +596,21 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
       });
   }, [lineItems, gridFilter, priceVarianceThresholdPct]);
 
+  // Virtual windowing slice (renders only ~30 rows instead of 260+ DOM rows)
+  const useVirtual = visibleRows.length > 45;
+  const startIdx = useVirtual
+    ? Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - VIRTUAL_OVERSCAN)
+    : 0;
+  const endIdx = useVirtual
+    ? Math.min(
+        visibleRows.length,
+        Math.ceil((scrollTop + viewportHeight) / ROW_HEIGHT) + VIRTUAL_OVERSCAN
+      )
+    : visibleRows.length;
+  const renderedRows = useVirtual ? visibleRows.slice(startIdx, endIdx) : visibleRows;
+  const topSpacerHeight = useVirtual ? startIdx * ROW_HEIGHT : 0;
+  const bottomSpacerHeight = useVirtual ? (visibleRows.length - endIdx) * ROW_HEIGHT : 0;
+
   const handleSelectAllVisible = (checked: boolean) => {
     if (checked) {
       setSelectedIndices(new Set(visibleRows.map(r => r.originalIndex)));
@@ -577,7 +620,7 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
   };
 
   return (
-    <Card className="flex flex-col h-full bg-card border-border rounded-2xl overflow-hidden shadow-sm flex-1 min-h-[360px] transition-all">
+    <Card className="flex flex-col h-full bg-card border-border rounded-2xl overflow-hidden shadow-sm flex-1 min-h-[360px]">
       {/* Header Bar */}
       <div className="flex items-center justify-between px-6 py-4 border-b border-border bg-card shrink-0">
         <div className="flex items-center gap-3">
@@ -589,14 +632,14 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 flex-wrap justify-end">
           {selectedIndices.size > 0 && (
             <Button
               variant="destructive"
               size="sm"
               onClick={handleDeleteSelected}
               disabled={disabled}
-              className="gap-1.5 h-8 text-xs font-semibold rounded-xl animate-in fade-in zoom-in duration-200"
+              className="gap-1.5 h-8 text-xs font-semibold rounded-xl"
             >
               <Trash2 className="h-3.5 w-3.5" />
               Delete {selectedIndices.size}
@@ -665,7 +708,7 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
               type="button"
               onClick={() => setGridFilter(prev => prev === 'price-alerts' ? 'all' : 'price-alerts')}
               title={`Click to ${gridFilter === 'price-alerts' ? 'show all rows' : `filter to ${priceAlertCount} items differing by ≥ ${priceVarianceThresholdPct}% from Master Cost`}`}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border cursor-pointer ${
                 gridFilter === 'price-alerts'
                   ? 'bg-amber-500 text-white border-amber-600 shadow-xs'
                   : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35 hover:bg-amber-500/25'
@@ -683,7 +726,7 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
                 type="button"
                 onClick={() => setGridFilter(prev => prev === 'missing' ? 'all' : 'missing')}
                 title={`Click to ${gridFilter === 'missing' ? 'show all rows' : 'filter to Missing items only'}`}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border cursor-pointer ${
                   gridFilter === 'missing'
                     ? 'bg-rose-600 text-white border-rose-700 shadow-xs'
                     : 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30 hover:bg-rose-500/25'
@@ -720,7 +763,7 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
 
       {/* Active Filter Banner */}
       {gridFilter !== 'all' && (
-        <div className="px-6 py-2 bg-muted/40 border-b border-border flex items-center justify-between text-xs">
+        <div className="px-6 py-2 bg-muted/40 border-b border-border flex items-center justify-between text-xs shrink-0">
           <div className="flex items-center gap-2 text-foreground font-medium">
             <Filter className="h-3.5 w-3.5 text-primary" />
             <span>
@@ -740,12 +783,16 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
           </Button>
         </div>
       )}
-      
-      {/* Table Container */}
-      <div className="flex-1 overflow-auto bg-card">
-        <Table>
-          <TableHeader className="bg-muted/30 sticky top-0 z-10 border-b border-border">
-            <TableRow className="border-b-0 hover:bg-transparent">
+
+      {/* Virtualized Table Scroll Container */}
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleTableScroll}
+        className="flex-1 overflow-auto bg-card relative"
+      >
+        <table className="w-full caption-bottom text-sm">
+          <TableHeader className="bg-card sticky top-0 z-10 border-b border-border shadow-[0_1px_0_0_hsl(var(--border))]">
+            <TableRow className="border-b-0 hover:bg-transparent bg-muted/30">
               <TableHead className="w-[40px] text-center p-0 align-middle">
                 <input
                   type="checkbox"
@@ -801,24 +848,36 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
                 </TableCell>
               </TableRow>
             ) : (
-              visibleRows.map(({ item, originalIndex }) => (
-                <LineItemRow
-                  key={item.id || originalIndex}
-                  item={item}
-                  index={originalIndex}
-                  isSelected={selectedIndices.has(originalIndex)}
-                  disabled={disabled}
-                  priceVarianceThresholdPct={priceVarianceThresholdPct}
-                  onSelectRow={handleSelectRow}
-                  onCellChange={handleCellChange}
-                  onDeleteRow={handleDeleteRow}
-                  onApplySuggestion={handleApplySuggestion}
-                  onOpenMasterSearch={handleOpenMasterSearch}
-                />
-              ))
+              <>
+                {topSpacerHeight > 0 && (
+                  <tr aria-hidden="true" className="border-0">
+                    <td colSpan={8} style={{ height: `${topSpacerHeight}px`, padding: 0, border: 0 }} />
+                  </tr>
+                )}
+                {renderedRows.map(({ item, originalIndex }) => (
+                  <LineItemRow
+                    key={item.id || originalIndex}
+                    item={item}
+                    index={originalIndex}
+                    isSelected={selectedIndices.has(originalIndex)}
+                    disabled={disabled}
+                    priceVarianceThresholdPct={priceVarianceThresholdPct}
+                    onSelectRow={handleSelectRow}
+                    onCellChange={handleCellChange}
+                    onDeleteRow={handleDeleteRow}
+                    onOpenFixMenu={handleOpenFixMenu}
+                    onOpenMasterSearch={handleOpenMasterSearch}
+                  />
+                ))}
+                {bottomSpacerHeight > 0 && (
+                  <tr aria-hidden="true" className="border-0">
+                    <td colSpan={8} style={{ height: `${bottomSpacerHeight}px`, padding: 0, border: 0 }} />
+                  </tr>
+                )}
+              </>
             )}
           </TableBody>
-        </Table>
+        </table>
       </div>
 
       {/* Footer Metrics Summary */}
@@ -828,7 +887,7 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
           Extraction Summary
         </div>
 
-        <div className="flex items-center gap-3 sm:gap-4">
+        <div className="flex items-center gap-3 sm:gap-4 flex-wrap justify-end">
           {/* Item Count */}
           <div className="flex items-center gap-2 bg-card px-3 py-1.5 rounded-xl border border-border shadow-xs">
             <Layers className="h-3.5 w-3.5 text-primary" />
@@ -880,6 +939,71 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
           })()}
         </div>
       </div>
+
+      {/* Single Lazy-Mounted Fix? Suggestion Popover (replaces 100+ mounted Radix dropdown instances) */}
+      {openFixMenu && (
+        <div
+          ref={fixMenuRef}
+          style={{ top: `${openFixMenu.top}px`, left: `${openFixMenu.left}px` }}
+          className="fixed z-50 w-80 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
+        >
+          <div className="px-2.5 py-1.5 text-[11px] font-bold text-primary flex items-center justify-between">
+            <span className="flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5" />
+              Did you mean? (Click to apply)
+            </span>
+            <button
+              type="button"
+              onClick={() => setOpenFixMenu(null)}
+              className="text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="-mx-1 my-1 h-px bg-border" />
+          <div className="space-y-0.5">
+            {(openFixMenu.item.masterSuggestions || []).map((sugg) => (
+              <button
+                key={sugg.barcode}
+                type="button"
+                onClick={() => handleApplySuggestion(openFixMenu.index, sugg)}
+                className="w-full flex flex-col items-start gap-1 py-2 px-2.5 rounded-lg text-left hover:bg-accent hover:text-accent-foreground cursor-pointer"
+              >
+                <div className="flex items-center justify-between w-full gap-2">
+                  <span className="font-mono font-bold text-xs text-primary">
+                    {sugg.barcode}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                      {sugg.reason}
+                    </span>
+                    {sugg.cost_price > 0 && (
+                      <span className="font-mono text-[10px] text-muted-foreground">
+                        ${Number(sugg.cost_price).toFixed(2)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <span
+                  dir="auto"
+                  className="text-[11px] text-muted-foreground line-clamp-1 w-full text-left"
+                >
+                  {sugg.item_name || 'Unnamed item'}
+                </span>
+              </button>
+            ))}
+          </div>
+          <div className="-mx-1 my-1 h-px bg-border" />
+          <button
+            type="button"
+            onClick={() => handleOpenMasterSearch(openFixMenu.index, openFixMenu.item)}
+            className="w-full flex items-center gap-2 py-2 px-2.5 rounded-lg text-xs text-primary font-semibold hover:bg-accent cursor-pointer"
+          >
+            <Search className="h-3.5 w-3.5" />
+            <span>Search all Master Products...</span>
+          </button>
+        </div>
+      )}
 
       {/* Lightbox Modal for Source Document Preview (Shadcn Dialog) */}
       <Dialog open={showDocModal && hasImages} onOpenChange={setShowDocModal}>
@@ -979,9 +1103,10 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
           </div>
         </DialogContent>
       </Dialog>
+
       {/* Non-intrusive Learned Barcode Alias Toast with 1-Click Undo */}
       {learnedToast && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-card border border-primary/30 shadow-xl animate-in slide-in-from-bottom-2">
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-card border border-primary/30 shadow-xl">
           <Sparkles className="h-4 w-4 text-primary shrink-0" />
           <div className="text-xs text-foreground">
             <span className="font-semibold">Learned alias</span>{' '}
@@ -1023,4 +1148,5 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
       />
     </Card>
   );
-};
+});
+DataGridPanel.displayName = 'DataGridPanel';
