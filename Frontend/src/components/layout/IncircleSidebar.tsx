@@ -30,15 +30,15 @@ export const IncircleSidebar: React.FC<IncircleSidebarProps> = React.memo(({
 
   return (
     <aside
-      className={`${isCollapsed ? 'w-20' : 'w-64'} bg-card border-r border-border flex flex-col justify-between p-5 select-none shrink-0 h-full overflow-y-auto transition-all duration-300 ${className}`}
+      className={`${isCollapsed ? 'w-20' : 'w-64'} bg-card border-r border-border flex flex-col justify-between p-3.5 select-none shrink-0 h-full overflow-y-auto transition-all duration-300 ${className}`}
     >
       <div className="flex flex-col gap-6">
         {/* Brand Logo & Name */}
         <div 
-          className={`flex items-center ${isCollapsed ? 'justify-center' : 'gap-3 px-1'} cursor-pointer`}
+          className={`flex items-center ${isCollapsed ? 'justify-center' : 'gap-3 px-1.5 pt-1'} cursor-pointer`}
           onClick={() => onSelectView('dashboard')}
         >
-          <div className="relative flex items-center justify-center">
+          <div className="relative flex items-center justify-center shrink-0">
             <svg className="w-8 h-8 text-primary" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
               <path
                 d="M16 2L28.1244 8.99999V23L16 30L3.87564 23V8.99999L16 2Z"
@@ -51,7 +51,7 @@ export const IncircleSidebar: React.FC<IncircleSidebarProps> = React.memo(({
             </svg>
           </div>
           {!isCollapsed && (
-            <div className="flex flex-col">
+            <div className="flex flex-col min-w-0">
               <span className="text-xl font-bold tracking-tight text-foreground font-sans">
                 Incircle
               </span>
@@ -68,19 +68,26 @@ export const IncircleSidebar: React.FC<IncircleSidebarProps> = React.memo(({
           <Button
             variant={currentView === 'dashboard' || currentView === 'workspace' ? 'secondary' : 'ghost'}
             onClick={() => onSelectView('dashboard')}
-            className={`w-full ${isCollapsed ? 'justify-center px-0' : 'justify-between px-3.5'} gap-3 h-10 rounded-xl font-semibold text-xs ${
+            className={`w-full ${isCollapsed ? 'justify-center px-0' : 'justify-between px-2.5'} gap-2 h-10 rounded-xl font-semibold text-xs ${
               currentView === 'dashboard' || currentView === 'workspace'
                 ? 'bg-secondary text-secondary-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground'
             }`}
             title="Dashboard"
           >
-            <div className={`flex items-center ${isCollapsed ? '' : 'gap-3'}`}>
-              <LayoutDashboard className={`w-4 h-4 ${currentView === 'dashboard' || currentView === 'workspace' ? 'text-primary' : 'text-muted-foreground'}`} />
-              {!isCollapsed && <span>Dashboard</span>}
+            <div className={`flex items-center min-w-0 ${isCollapsed ? '' : 'gap-2.5'}`}>
+              <LayoutDashboard className={`w-4 h-4 shrink-0 ${currentView === 'dashboard' || currentView === 'workspace' ? 'text-primary' : 'text-muted-foreground'}`} />
+              {!isCollapsed && <span className="truncate">Dashboard</span>}
             </div>
             {!isCollapsed && invoiceCount > 0 && (
-              <Badge variant="secondary" className="px-2 py-0 text-[10px] font-mono">
+              <Badge
+                variant="outline"
+                className={`shrink-0 px-1.5 py-0 text-[10px] font-mono tabular-nums ${
+                  currentView === 'dashboard' || currentView === 'workspace'
+                    ? 'bg-background/80 text-foreground border-border/80'
+                    : 'bg-muted/60 text-muted-foreground border-border/60'
+                }`}
+              >
                 {invoiceCount}
               </Badge>
             )}
@@ -90,19 +97,26 @@ export const IncircleSidebar: React.FC<IncircleSidebarProps> = React.memo(({
           <Button
             variant={currentView === 'partners' ? 'secondary' : 'ghost'}
             onClick={() => onSelectView('partners')}
-            className={`w-full ${isCollapsed ? 'justify-center px-0' : 'justify-between px-3.5'} gap-3 h-10 rounded-xl font-semibold text-xs ${
+            className={`w-full ${isCollapsed ? 'justify-center px-0' : 'justify-between px-2.5'} gap-2 h-10 rounded-xl font-semibold text-xs ${
               currentView === 'partners'
                 ? 'bg-secondary text-secondary-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground'
             }`}
             title="Suppliers & Customers"
           >
-            <div className={`flex items-center ${isCollapsed ? '' : 'gap-3'}`}>
-              <Users className={`w-4 h-4 ${currentView === 'partners' ? 'text-primary' : 'text-muted-foreground'}`} />
-              {!isCollapsed && <span>Suppliers & Customers</span>}
+            <div className={`flex items-center min-w-0 ${isCollapsed ? '' : 'gap-2.5'}`}>
+              <Users className={`w-4 h-4 shrink-0 ${currentView === 'partners' ? 'text-primary' : 'text-muted-foreground'}`} />
+              {!isCollapsed && <span className="truncate">Suppliers & Customers</span>}
             </div>
             {!isCollapsed && partnerCount > 0 && (
-              <Badge variant="outline" className="px-2 py-0 text-[10px] font-mono">
+              <Badge
+                variant="outline"
+                className={`shrink-0 px-1.5 py-0 text-[10px] font-mono tabular-nums ${
+                  currentView === 'partners'
+                    ? 'bg-background/80 text-foreground border-border/80'
+                    : 'bg-muted/60 text-muted-foreground border-border/60'
+                }`}
+              >
                 {partnerCount}
               </Badge>
             )}
@@ -112,15 +126,15 @@ export const IncircleSidebar: React.FC<IncircleSidebarProps> = React.memo(({
           <Button
             variant={currentView === 'defaults' ? 'secondary' : 'ghost'}
             onClick={() => onSelectView('defaults')}
-            className={`w-full ${isCollapsed ? 'justify-center px-0' : 'justify-start px-3.5'} gap-3 h-10 rounded-xl font-semibold text-xs ${
+            className={`w-full ${isCollapsed ? 'justify-center px-0' : 'justify-start px-2.5'} gap-2.5 h-10 rounded-xl font-semibold text-xs ${
               currentView === 'defaults'
                 ? 'bg-secondary text-secondary-foreground shadow-xs'
                 : 'text-muted-foreground hover:text-foreground'
             }`}
             title="Default Values"
           >
-            <Settings className={`w-4 h-4 ${currentView === 'defaults' ? 'text-primary' : 'text-muted-foreground'}`} />
-            {!isCollapsed && <span>Default Values</span>}
+            <Settings className={`w-4 h-4 shrink-0 ${currentView === 'defaults' ? 'text-primary' : 'text-muted-foreground'}`} />
+            {!isCollapsed && <span className="truncate">Default Values</span>}
           </Button>
         </nav>
       </div>
