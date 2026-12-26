@@ -1,5 +1,5 @@
 import express from 'express';
-import db from '../database/db.js';
+import db, { computeLineSummary } from '../database/db.js';
 import fs from 'fs/promises';
 import path from 'path';
 
@@ -10,7 +10,7 @@ const router = express.Router();
 router.get('/', (req, res, next) => {
   try {
     const stmt = db.prepare(`
-      SELECT id, invoice_number, invoice_date, bill_type, partner_id, store_id, agent_id, f_date, status, created_at 
+      SELECT id, invoice_number, invoice_date, bill_type, partner_id, store_id, agent_id, f_date, status, item_count, total_amount, invoice_grand_total, created_at 
       FROM invoice_history 
       ORDER BY created_at DESC
     `);
@@ -37,9 +37,11 @@ router.post('/', (req, res, next) => {
       line_items = [],
     } = req.body || {};
 
+    const { itemCount, totalAmount } = computeLineSummary(line_items);
+
     const stmt = db.prepare(`
-      INSERT INTO invoice_history (invoice_number, invoice_date, bill_type, partner_id, agent_id, store_id, f_date, status, line_items)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO invoice_history (invoice_number, invoice_date, bill_type, partner_id, agent_id, store_id, f_date, status, line_items, item_count, total_amount)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const result = stmt.run(
@@ -51,7 +53,9 @@ router.post('/', (req, res, next) => {
       Number(store_id) || 1,
       f_date,
       status,
-      JSON.stringify(line_items)
+      JSON.stringify(line_items),
+      itemCount,
+      totalAmount
     );
 
     const newId = result.lastInsertRowid;
@@ -163,8 +167,13 @@ router.patch('/:id', (req, res, next) => {
       params.push(status);
     }
     if (line_items !== undefined) {
+      const { itemCount, totalAmount } = computeLineSummary(line_items);
       updates.push('line_items = ?');
       params.push(typeof line_items === 'string' ? line_items : JSON.stringify(line_items));
+      updates.push('item_count = ?');
+      params.push(itemCount);
+      updates.push('total_amount = ?');
+      params.push(totalAmount);
     }
     if (prompt_notes !== undefined) {
       updates.push('prompt_notes = ?');

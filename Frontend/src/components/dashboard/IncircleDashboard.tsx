@@ -4,7 +4,6 @@ import {
   Trash2,
   FileSpreadsheet,
   Upload,
-  ArrowRight,
   CheckCircle2,
   Building2,
   FileEdit,
@@ -12,8 +11,10 @@ import {
   Plus,
   ChevronLeft,
   ChevronRight,
+  AlertTriangle,
 } from 'lucide-react';
 import { getPartners, PARTNERS_UPDATED_EVENT } from '@/services/partnerService';
+import { formatMoney } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
@@ -36,6 +37,9 @@ export interface InvoiceRecord {
   store_id?: number;
   agent_id?: number | string | null;
   status?: string;
+  item_count?: number | null;
+  total_amount?: number | null;
+  invoice_grand_total?: number | null;
   created_at: string;
 }
 
@@ -267,19 +271,21 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = React.memo(({
                     title="Select All on Page"
                   />
                 </TableHead>
-                <TableHead className="w-14 font-semibold text-xs">#</TableHead>
+                <TableHead className="w-12 font-semibold text-xs">#</TableHead>
                 <TableHead className="font-semibold text-xs">Invoice / Batch</TableHead>
                 <TableHead className="font-semibold text-xs">Issue Date</TableHead>
-                <TableHead className="font-semibold text-xs">ERP Target Type</TableHead>
-                <TableHead className="font-semibold text-xs">Partner (Supplier / Customer)</TableHead>
+                <TableHead className="font-semibold text-xs">Type</TableHead>
+                <TableHead className="font-semibold text-xs">Partner</TableHead>
+                <TableHead className="w-20 font-semibold text-xs text-right pr-4">Items</TableHead>
+                <TableHead className="w-32 font-semibold text-xs text-right pr-4">Total</TableHead>
                 <TableHead className="font-semibold text-xs">Status</TableHead>
-                <TableHead className="font-semibold text-xs text-right">Actions</TableHead>
+                <TableHead className="w-20 font-semibold text-xs text-right"></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody className="divide-y divide-border">
               {filteredInvoices.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="py-16 text-center text-muted-foreground">
+                  <TableCell colSpan={10} className="py-16 text-center text-muted-foreground">
                     <div className="flex flex-col items-center justify-center gap-3">
                       <div className="h-12 w-12 rounded-2xl bg-muted flex items-center justify-center text-muted-foreground">
                         <FileSpreadsheet className="h-6 w-6" />
@@ -316,9 +322,25 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = React.memo(({
                   const partnerCompany = partnerCode ? partnerMap.get(`${expectedType}-${partnerCode}`) : null;
                   const invoiceTitle = inv.invoice_number ? `${partnerCompany || 'Unknown'}_${inv.invoice_number}` : `Batch #${inv.id}`;
 
+                  const itemCount = Number(inv.item_count) || 0;
+                  const totalAmount = Number(inv.total_amount) || 0;
+                  const printedTotal = Number(inv.invoice_grand_total) || 0;
+                  const hasTotalDiff = printedTotal > 0 && Math.abs(totalAmount - printedTotal) > 1.0;
+
                   return (
-                    <TableRow key={inv.id} className={`transition-colors group border-b border-border/50 ${selectedInvoiceIds.has(inv.id) ? 'bg-primary/[0.08]' : 'even:bg-foreground/[0.014] hover:bg-muted/50'}`}>
-                      <TableCell className="text-center">
+                    <TableRow
+                      key={inv.id}
+                      onClick={() => onSelectInvoice(inv.id)}
+                      className={`cursor-pointer transition-colors group border-b border-border/50 ${
+                        selectedInvoiceIds.has(inv.id)
+                          ? 'bg-primary/[0.08]'
+                          : 'even:bg-foreground/[0.014] hover:bg-muted/50'
+                      }`}
+                    >
+                      <TableCell
+                        className="text-center"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <input
                           type="checkbox"
                           checked={selectedInvoiceIds.has(inv.id)}
@@ -331,67 +353,75 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = React.memo(({
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-col">
-                          <button
-                            type="button"
-                            onClick={() => onSelectInvoice(inv.id)}
+                          <span
                             dir="auto"
-                            className="text-[13px] font-semibold text-foreground text-left group-hover:text-primary transition-colors hover:underline cursor-pointer"
+                            className="text-[13px] font-semibold text-foreground text-left group-hover:text-primary transition-colors"
                           >
                             {invoiceTitle}
-                          </button>
+                          </span>
                           <span className="text-[11px] text-muted-foreground font-mono tabular-nums">
                             #{inv.id}
                           </span>
                         </div>
                       </TableCell>
-                      <TableCell className="text-muted-foreground font-medium">
+                      <TableCell className="text-muted-foreground font-mono tabular-nums text-xs">
                         <div className="flex items-center gap-1.5">
-                          <Calendar className="w-3.5 h-3.5 text-muted-foreground" />
+                          <Calendar className="w-3.5 h-3.5 text-muted-foreground/75 shrink-0" />
                           <span>{displayDate}</span>
                         </div>
                       </TableCell>
                       <TableCell>
-                        {/* Static ERP Type Badge */}
-                        <Badge
-                          variant={isOrder ? 'info' : 'success'}
-                          className="font-bold text-[11px]"
-                        >
-                          {isOrder ? 'OrderBills' : 'SalesBills'}
-                        </Badge>
+                        {/* Calm dot + label indicator instead of heavy solid pill */}
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground/85 whitespace-nowrap">
+                          <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${isOrder ? 'bg-primary' : 'bg-emerald-500'}`} />
+                          <span>{isOrder ? 'OrderBills' : 'SalesBills'}</span>
+                        </span>
                       </TableCell>
                       <TableCell>
-                        {/* Real Partner (Zero Mock Data) */}
                         {partnerCode ? (
-                          <div className="flex items-center gap-1.5">
-                            <Badge variant="outline" className="font-mono font-bold text-xs shrink-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-mono text-[11px] font-semibold text-muted-foreground bg-muted/70 px-1.5 py-0.5 rounded-md shrink-0">
                               {partnerCode}
-                            </Badge>
-                            <span className="font-semibold text-foreground text-xs truncate max-w-[200px]" title={partnerCompany || `Code ${partnerCode}`}>
+                            </span>
+                            <span className="font-medium text-foreground text-xs truncate max-w-[180px]" dir="auto" title={partnerCompany || `Code ${partnerCode}`}>
                               {partnerCompany || `Partner #${partnerCode}`}
                             </span>
                           </div>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground bg-muted/40 border border-border px-2 py-0.5 rounded-md">
-                            <Building2 className="w-3 h-3 text-muted-foreground" />
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/25 px-2 py-0.5 rounded-md">
+                            <Building2 className="w-3 h-3" />
                             <span>Unassigned</span>
                           </span>
                         )}
                       </TableCell>
+                      <TableCell className="text-right pr-4 font-mono tabular-nums text-xs font-medium text-muted-foreground">
+                        {itemCount > 0 ? itemCount.toLocaleString() : '—'}
+                      </TableCell>
+                      <TableCell className="text-right pr-4 font-mono tabular-nums text-xs font-semibold text-foreground">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {hasTotalDiff && (
+                            <span
+                              title={`Printed invoice total: ${formatMoney(printedTotal)} (Diff: ${totalAmount - printedTotal > 0 ? '+' : '-'}${formatMoney(Math.abs(totalAmount - printedTotal))})`}
+                              className="text-amber-500"
+                            >
+                              <AlertTriangle className="h-3 w-3" />
+                            </span>
+                          )}
+                          <span>{totalAmount > 0 ? formatMoney(totalAmount) : '—'}</span>
+                        </div>
+                      </TableCell>
                       <TableCell>
                         {inv.status === 'generated' ? (
-                          <Badge
-                            variant="success"
-                            className="gap-1 font-semibold text-[11px]"
-                          >
-                            <CheckCircle2 className="w-3 h-3" />
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
                             <span>Exported</span>
-                          </Badge>
+                          </span>
                         ) : inv.status === 'draft' ? (
                           <Badge
                             variant="outline"
-                            className="gap-1 font-medium text-[11px] text-muted-foreground bg-muted/40"
+                            className="gap-1 font-semibold text-[11px] text-amber-600 dark:text-amber-300 border-amber-500/30 bg-amber-500/10"
                           >
-                            <FileEdit className="w-3 h-3 text-amber-500" />
+                            <FileEdit className="w-3 h-3" />
                             <span>Draft</span>
                           </Badge>
                         ) : (
@@ -404,28 +434,30 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = React.memo(({
                           </Badge>
                         )}
                       </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => onSelectInvoice(inv.id)}
-                            className="gap-1 rounded-xl text-xs font-semibold h-8"
-                          >
-                            <span>Open Invoice</span>
-                            <ArrowRight className="w-3.5 h-3.5" />
-                          </Button>
+                      <TableCell
+                        className="text-right pr-3"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-center justify-end gap-1">
                           {onDeleteInvoice && (
                             <Button
                               variant="ghost"
                               size="icon"
                               onClick={() => onDeleteInvoice(inv.id)}
-                              className="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg"
+                              className="h-7 w-7 opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg transition-opacity"
                               title="Delete Record"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </Button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => onSelectInvoice(inv.id)}
+                            title="Open Invoice"
+                            className="h-7 w-7 rounded-lg inline-flex items-center justify-center text-muted-foreground/60 group-hover:text-primary group-hover:translate-x-0.5 transition-all cursor-pointer"
+                          >
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
                         </div>
                       </TableCell>
                     </TableRow>

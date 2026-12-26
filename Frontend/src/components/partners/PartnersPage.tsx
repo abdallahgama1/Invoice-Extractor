@@ -54,6 +54,8 @@ import {
 interface PartnersPageProps {
   onSelectPartnerForStudio?: (partner: Partner) => void;
   onOpenInvoiceStudio?: () => void;
+  searchQuery?: string;
+  onSearchChange?: (val: string) => void;
 }
 
 type TabType = 'all' | 'supplier' | 'customer' | 'agent';
@@ -62,10 +64,14 @@ const PARTNERS_PAGE_SIZE = 50;
 
 export const PartnersPage: React.FC<PartnersPageProps> = React.memo(({
   onSelectPartnerForStudio,
+  searchQuery: externalSearchQuery,
+  onSearchChange: onExternalSearchChange,
 }) => {
   const [partners, setPartners] = useState<Partner[]>([]);
   const [activeTab, setActiveTab] = useState<TabType>('all');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [localSearchQuery, setLocalSearchQuery] = useState('');
+  const searchQuery = externalSearchQuery !== undefined ? externalSearchQuery : localSearchQuery;
+  const setSearchQuery = onExternalSearchChange || setLocalSearchQuery;
   const deferredSearch = useDeferredValue(searchQuery);
   const [page, setPage] = useState(1);
   
@@ -354,27 +360,29 @@ export const PartnersPage: React.FC<PartnersPageProps> = React.memo(({
             </TabsList>
           </Tabs>
 
-          {/* Real-time Search Box */}
-          <div className="relative w-full md:w-80">
-            <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <Input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by code, name, phone..."
-              className="w-full h-9 pl-9 pr-8 text-xs bg-background border-input rounded-xl text-foreground placeholder:text-muted-foreground"
-            />
-            {searchQuery && (
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7 text-muted-foreground hover:text-foreground"
-              >
-                <X className="w-3.5 h-3.5" />
-              </Button>
-            )}
-          </div>
+          {/* Inline Search Box (hidden when controlled by global context-aware header) */}
+          {externalSearchQuery === undefined && (
+            <div className="relative w-full md:w-80">
+              <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search by code, name, phone..."
+                className="w-full h-9 pl-9 pr-8 text-xs bg-background border-input rounded-xl text-foreground placeholder:text-muted-foreground"
+              />
+              {searchQuery && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </Button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Directory Table */}

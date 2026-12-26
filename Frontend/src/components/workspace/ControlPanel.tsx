@@ -1,5 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import { Settings2, Building2, Layers, Calendar, Hash, Trash2, UserCheck, Check, Loader2, ArrowLeft } from 'lucide-react';
+import {
+  Settings2,
+  Building2,
+  Layers,
+  Calendar,
+  Hash,
+  Trash2,
+  UserCheck,
+  Check,
+  Loader2,
+  ArrowLeft,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -17,6 +30,8 @@ import { DatePicker } from '@/components/ui/date-picker';
 import type { Metadata } from '@/hooks/useWorkspace';
 import { getPartners, PARTNERS_UPDATED_EVENT } from '@/services/partnerService';
 
+const COLLAPSE_STORAGE_KEY = 'incircle_control_panel_collapsed';
+
 interface ControlPanelProps {
   metadata: Metadata;
   setMetadata: React.Dispatch<React.SetStateAction<Metadata>>;
@@ -28,9 +43,9 @@ interface ControlPanelProps {
   hasLineItems?: boolean;
 }
 
-export const ControlPanel: React.FC<ControlPanelProps> = React.memo(({ 
-  metadata, 
-  setMetadata, 
+export const ControlPanel: React.FC<ControlPanelProps> = React.memo(({
+  metadata,
+  setMetadata,
   uiStatus,
   saveStatus = 'idle',
   onBackToDashboard,
@@ -41,6 +56,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = React.memo(({
   const disabled = uiStatus !== 'idle';
   const isOrderBill = metadata.billType === 'OrderBills';
   const [, setPartnerTick] = useState(0);
+  const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(COLLAPSE_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
     const onUpdated = () => setPartnerTick(t => t + 1);
@@ -48,11 +70,23 @@ export const ControlPanel: React.FC<ControlPanelProps> = React.memo(({
     return () => window.removeEventListener(PARTNERS_UPDATED_EVENT, onUpdated);
   }, []);
 
+  const toggleCollapsed = () => {
+    setIsCollapsed(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem(COLLAPSE_STORAGE_KEY, String(next));
+      } catch {}
+      return next;
+    });
+  };
+
   const partnerCode = isOrderBill ? metadata.suppId : metadata.custId;
   const expectedType = isOrderBill ? 'supplier' : 'customer';
   const partner = getPartners().find(p => p.code === partnerCode && p.type === expectedType);
   const partnerName = partner ? partner.name : 'Unknown';
-  const displayTitle = metadata.purInvOriginal ? `${partnerName}_${metadata.purInvOriginal}` : (historyId ? 'Draft Invoice' : 'Create New Invoice');
+  const displayTitle = metadata.purInvOriginal
+    ? `${partnerName}_${metadata.purInvOriginal}`
+    : (historyId ? 'Draft Invoice' : 'Create New Invoice');
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
@@ -64,16 +98,16 @@ export const ControlPanel: React.FC<ControlPanelProps> = React.memo(({
   };
 
   return (
-    <Card className="px-4 py-3.5 border-border/80 bg-card shadow-xs shrink-0 w-full rounded-2xl">
-      {/* Slim Banner Header: Back Nav, Invoice Title, Quiet Record/Store Meta & Save Indicator */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 mb-3 border-b border-border/70">
+    <Card className={`px-4 border-border/80 bg-card shadow-xs shrink-0 w-full rounded-2xl transition-all ${isCollapsed ? 'py-2.5' : 'py-3.5'}`}>
+      {/* Slim Banner Header: Back Nav, Invoice Title, Quiet Record/Store Meta, Collapse Toggle & Save Indicator */}
+      <div className={`flex flex-wrap items-center justify-between gap-2.5 ${isCollapsed ? '' : 'pb-3 mb-3 border-b border-border/70'}`}>
         <div className="flex items-center gap-2.5 min-w-0">
           {onBackToDashboard && (
             <Button
               variant="ghost"
               size="sm"
               onClick={onBackToDashboard}
-              className="h-7 px-2 rounded-lg text-xs font-semibold gap-1 text-muted-foreground hover:text-foreground"
+              className="h-7 px-2 rounded-lg text-xs font-semibold gap-1 text-muted-foreground hover:text-foreground shrink-0"
               title="Back to Extracted Invoices"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
@@ -86,7 +120,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = React.memo(({
               <Settings2 className="h-3.5 w-3.5" />
             </div>
             <div className="flex items-center gap-2 flex-wrap min-w-0">
-              <h3 className="text-sm font-bold text-foreground tracking-tight truncate" dir="auto">
+              <h3 className="text-sm font-bold text-foreground tracking-tight truncate max-w-[260px] sm:max-w-md" dir="auto">
                 {displayTitle}
               </h3>
               {historyId && (
@@ -94,9 +128,24 @@ export const ControlPanel: React.FC<ControlPanelProps> = React.memo(({
                   #{historyId}
                 </span>
               )}
-              <span className="text-[11px] font-mono text-muted-foreground/75 hidden md:inline">
-                Store 1
-              </span>
+              {isCollapsed && (
+                <span className="hidden md:inline-flex items-center gap-2 text-[11px] text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <span className={`h-1.5 w-1.5 rounded-full ${isOrderBill ? 'bg-primary' : 'bg-emerald-500'}`} />
+                    {isOrderBill ? 'OrderBills' : 'SalesBills'}
+                  </span>
+                  {metadata.fDateSupp && (
+                    <span className="font-mono text-muted-foreground/80">
+                      • {metadata.fDateSupp}
+                    </span>
+                  )}
+                </span>
+              )}
+              {!isCollapsed && (
+                <span className="text-[11px] font-mono text-muted-foreground/75 hidden md:inline" title="F_Store_ID: 1 (Fixed)">
+                  Store 1
+                </span>
+              )}
               {/* Real-Time Auto-Save Indicator */}
               {saveStatus === 'saving' && (
                 <Badge variant="outline" className="text-muted-foreground gap-1 text-[10px] font-normal py-0">
@@ -114,14 +163,25 @@ export const ControlPanel: React.FC<ControlPanelProps> = React.memo(({
           </div>
         </div>
 
-        {/* Right Action */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Right Actions: Details Collapse Toggle + Clear */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={toggleCollapsed}
+            className="h-7 px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground rounded-lg gap-1"
+            title={isCollapsed ? 'Expand invoice metadata fields' : 'Collapse metadata fields for more table space'}
+          >
+            <span>{isCollapsed ? 'Details' : 'Hide'}</span>
+            {isCollapsed ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+          </Button>
+
           {onClearWorkspace && hasLineItems && (
             <Button
               variant="ghost"
               size="sm"
               onClick={onClearWorkspace}
-              className="h-7 text-xs font-medium text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg gap-1"
+              className="h-7 px-2 text-xs font-medium text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg gap-1"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Clear</span>
@@ -129,214 +189,204 @@ export const ControlPanel: React.FC<ControlPanelProps> = React.memo(({
           )}
         </div>
       </div>
-      
-      {/* Dynamic Grid Form Spanning Full Width (6 columns) */}
-      {isOrderBill ? (
-        /* Order Bill Fields: billType, fDate, suppId, orderAgentId, purInvOriginal, fDateSupp */
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
-          {/* Target Type */}
-          <div className="space-y-1.5">
-            <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1 uppercase tracking-wider">
-              <Layers className="h-3 w-3 text-primary" />
-              Target Type
-            </Label>
-            <Select
-              value={metadata.billType}
-              onValueChange={(value: 'OrderBills' | 'SalesBills') => {
-                setMetadata(prev => ({ ...prev, billType: value }));
-              }}
-              disabled={disabled}
-            >
-              <SelectTrigger className="w-full h-9 rounded-xl bg-background border-input text-xs font-semibold">
-                <SelectValue placeholder="Target Type" />
-              </SelectTrigger>
-              <SelectContent className="rounded-xl border-border bg-popover">
-                <SelectItem value="OrderBills" className="text-xs font-semibold">Order Bill (Purchase)</SelectItem>
-                <SelectItem value="SalesBills" className="text-xs font-semibold">Selling Bill (Sales)</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
 
-          {/* Insertion Date (F_Date) */}
-          <div className="space-y-1.5">
-            <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1 uppercase tracking-wider" title="F_Date: Current system insertion date">
-              <Calendar className="h-3 w-3 text-primary" />
-              Insertion Date
-              <span className="text-[9px] font-mono text-muted-foreground/60 font-normal">F_Date</span>
-            </Label>
-            <DatePicker
-              value={metadata.fDate || ''}
-              onChange={(val) => handlePartnerChange('fDate', val)}
-              disabled={disabled}
-            />
-          </div>
+      {/* Responsive Metadata Form: roomy 3x2 below 2xl (zero truncation on 1280-1440px), single 6-col row on 1536px+ */}
+      {!isCollapsed && (
+        isOrderBill ? (
+          <div className="grid grid-cols-2 md:grid-cols-3 2xl:grid-cols-6 gap-3">
+            {/* Target Type */}
+            <div className="space-y-1.5 min-w-0">
+              <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1.5 uppercase tracking-wider whitespace-nowrap" title="ERP destination sheet: OrderBills or SalesBills">
+                <Layers className="h-3 w-3 text-primary shrink-0" />
+                Target Type
+              </Label>
+              <Select
+                value={metadata.billType}
+                onValueChange={(value: 'OrderBills' | 'SalesBills') => {
+                  setMetadata(prev => ({ ...prev, billType: value }));
+                }}
+                disabled={disabled}
+              >
+                <SelectTrigger className="w-full h-9 rounded-xl bg-background border-input text-xs font-semibold">
+                  <SelectValue placeholder="Target Type" />
+                </SelectTrigger>
+                <SelectContent className="rounded-xl border-border bg-popover">
+                  <SelectItem value="OrderBills" className="text-xs font-semibold">Order Bill (Purchase)</SelectItem>
+                  <SelectItem value="SalesBills" className="text-xs font-semibold">Selling Bill (Sales)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
 
-          {/* Supplier Searchable Combobox (SuppID) */}
-          <div className="space-y-1.5">
-            <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1 uppercase tracking-wider" title="SuppID: Vendor/Supplier ID and Name">
-              <Building2 className="h-3 w-3 text-primary" />
-              Supplier
-              <span className="text-[9px] font-mono text-muted-foreground/60 font-normal">SuppID</span>
-            </Label>
-            <PartnerCombobox
-              type="supplier"
-              value={metadata.suppId || ''}
-              onChange={(code) => handlePartnerChange('suppId', code)}
-              disabled={disabled}
-              placeholder="Search supplier..."
-            />
-          </div>
+            {/* Insertion Date */}
+            <div className="space-y-1.5 min-w-0">
+              <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1.5 uppercase tracking-wider whitespace-nowrap" title="ERP Column: F_Date (Current system insertion date)">
+                <Calendar className="h-3 w-3 text-primary shrink-0" />
+                Insertion Date
+              </Label>
+              <DatePicker
+                value={metadata.fDate || ''}
+                onChange={(val) => handlePartnerChange('fDate', val)}
+                disabled={disabled}
+              />
+            </div>
 
-          {/* Client / Agent Searchable Combobox (OrderAgentID) */}
-          <div className="space-y-1.5">
-            <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1 uppercase tracking-wider" title="OrderAgentID: Client/Agent ID">
-              <UserCheck className="h-3 w-3 text-primary" />
-              Client / Agent
-              <span className="text-[9px] font-mono text-muted-foreground/60 font-normal">OrderAgentID</span>
-            </Label>
-            <PartnerCombobox
-              type="agent"
-              value={metadata.orderAgentId || ''}
-              onChange={(code) => handlePartnerChange('orderAgentId', code)}
-              disabled={disabled}
-              placeholder="Search agent..."
-            />
-          </div>
+            {/* Supplier */}
+            <div className="space-y-1.5 min-w-0">
+              <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1.5 uppercase tracking-wider whitespace-nowrap" title="ERP Column: SuppID (Vendor / Supplier ID)">
+                <Building2 className="h-3 w-3 text-primary shrink-0" />
+                Supplier
+              </Label>
+              <PartnerCombobox
+                type="supplier"
+                value={metadata.suppId || ''}
+                onChange={(code) => handlePartnerChange('suppId', code)}
+                disabled={disabled}
+                placeholder="Search supplier..."
+              />
+            </div>
 
-          {/* Invoice ID (F_Pur_inv_orginal) */}
-          <div className="space-y-1.5">
-            <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1 uppercase tracking-wider" title="F_Pur_inv_orginal: Original invoice number">
-              <Hash className="h-3 w-3 text-primary" />
-              Invoice ID
-              <span className="text-[9px] font-mono text-muted-foreground/60 font-normal">F_Pur_inv_orginal</span>
-            </Label>
-            <Input 
-              name="purInvOriginal"
-              value={metadata.purInvOriginal || ''} 
-              onChange={handleChange} 
-              disabled={disabled}
-              placeholder="e.g. INV-9821"
-              className="h-9 font-medium"
-            />
-          </div>
+            {/* Client / Agent */}
+            <div className="space-y-1.5 min-w-0">
+              <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1.5 uppercase tracking-wider whitespace-nowrap" title="ERP Column: OrderAgentID (Client / Agent ID)">
+                <UserCheck className="h-3 w-3 text-primary shrink-0" />
+                Client / Agent
+              </Label>
+              <PartnerCombobox
+                type="agent"
+                value={metadata.orderAgentId || ''}
+                onChange={(code) => handlePartnerChange('orderAgentId', code)}
+                disabled={disabled}
+                placeholder="Search agent..."
+              />
+            </div>
 
-          {/* Invoice Date (F_Date_Supp) */}
-          <div className="space-y-1.5">
-            <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1 uppercase tracking-wider" title="F_Date_Supp: Supplier invoice issue date">
-              <Calendar className="h-3 w-3 text-primary" />
-              Invoice Date
-              <span className="text-[9px] font-mono text-muted-foreground/60 font-normal">F_Date_Supp</span>
-            </Label>
-            <DatePicker
-              value={metadata.fDateSupp || ''}
-              onChange={(val) => handlePartnerChange('fDateSupp', val)}
-              disabled={disabled}
-            />
-          </div>
-        </div>
-      ) : (
-        /* Sales Bill Fields: billType, fDate, custId, salesAgentId, purInvOriginal, fDateSupp */
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
-          {/* Target Type */}
-          <div className="space-y-1.5">
-            <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1 uppercase tracking-wider">
-              <Layers className="h-3 w-3 text-primary" />
-              Target Type
-            </Label>
-            <Select
-              value={metadata.billType}
-              onValueChange={(value: 'OrderBills' | 'SalesBills') => {
-                setMetadata(prev => ({ ...prev, billType: value }));
-              }}
-              disabled={disabled}
-            >
-              <SelectTrigger className="w-full h-9 rounded-xl bg-background border-input text-xs font-semibold">
-                <SelectValue placeholder="Target Type" />
-              </SelectTrigger>
-              <SelectContent className="rounded-xl border-border bg-popover">
-                <SelectItem value="SalesBills" className="text-xs font-semibold">Selling Bill (Sales)</SelectItem>
-                <SelectItem value="OrderBills" className="text-xs font-semibold">Order Bill (Purchase)</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+            {/* Invoice ID */}
+            <div className="space-y-1.5 min-w-0">
+              <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1.5 uppercase tracking-wider whitespace-nowrap" title="ERP Column: F_Pur_inv_orginal (Original invoice number)">
+                <Hash className="h-3 w-3 text-primary shrink-0" />
+                Invoice ID
+              </Label>
+              <Input
+                name="purInvOriginal"
+                value={metadata.purInvOriginal || ''}
+                onChange={handleChange}
+                disabled={disabled}
+                placeholder="e.g. INV-9821"
+                className="h-9 font-mono font-medium"
+              />
+            </div>
 
-          {/* Insertion Date (F_Date) */}
-          <div className="space-y-1.5">
-            <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1 uppercase tracking-wider" title="F_Date: Current system insertion date">
-              <Calendar className="h-3 w-3 text-primary" />
-              Insertion Date
-              <span className="text-[9px] font-mono text-muted-foreground/60 font-normal">F_Date</span>
-            </Label>
-            <DatePicker
-              value={metadata.fDate || ''}
-              onChange={(val) => handlePartnerChange('fDate', val)}
-              disabled={disabled}
-            />
+            {/* Invoice Date */}
+            <div className="space-y-1.5 min-w-0">
+              <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1.5 uppercase tracking-wider whitespace-nowrap" title="ERP Column: F_Date_Supp (Supplier invoice issue date)">
+                <Calendar className="h-3 w-3 text-primary shrink-0" />
+                Invoice Date
+              </Label>
+              <DatePicker
+                value={metadata.fDateSupp || ''}
+                onChange={(val) => handlePartnerChange('fDateSupp', val)}
+                disabled={disabled}
+              />
+            </div>
           </div>
+        ) : (
+          <div className="grid grid-cols-2 md:grid-cols-3 2xl:grid-cols-6 gap-3">
+            {/* Target Type */}
+            <div className="space-y-1.5 min-w-0">
+              <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1.5 uppercase tracking-wider whitespace-nowrap" title="ERP destination sheet: SalesBills or OrderBills">
+                <Layers className="h-3 w-3 text-primary shrink-0" />
+                Target Type
+              </Label>
+              <Select
+                value={metadata.billType}
+                onValueChange={(value: 'OrderBills' | 'SalesBills') => {
+                  setMetadata(prev => ({ ...prev, billType: value }));
+                }}
+                disabled={disabled}
+              >
+                <SelectTrigger className="w-full h-9 rounded-xl bg-background border-input text-xs font-semibold">
+                  <SelectValue placeholder="Target Type" />
+                </SelectTrigger>
+                <SelectContent className="rounded-xl border-border bg-popover">
+                  <SelectItem value="SalesBills" className="text-xs font-semibold">Selling Bill (Sales)</SelectItem>
+                  <SelectItem value="OrderBills" className="text-xs font-semibold">Order Bill (Purchase)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
 
-          {/* Customer Searchable Combobox (CustID) */}
-          <div className="space-y-1.5">
-            <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1 uppercase tracking-wider" title="CustID: Customer ID and Company Name">
-              <Building2 className="h-3 w-3 text-primary" />
-              Customer
-              <span className="text-[9px] font-mono text-muted-foreground/60 font-normal">CustID</span>
-            </Label>
-            <PartnerCombobox
-              type="customer"
-              value={metadata.custId || ''}
-              onChange={(code) => handlePartnerChange('custId', code)}
-              disabled={disabled}
-              placeholder="Search customer..."
-            />
-          </div>
+            {/* Insertion Date */}
+            <div className="space-y-1.5 min-w-0">
+              <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1.5 uppercase tracking-wider whitespace-nowrap" title="ERP Column: F_Date (Current system insertion date)">
+                <Calendar className="h-3 w-3 text-primary shrink-0" />
+                Insertion Date
+              </Label>
+              <DatePicker
+                value={metadata.fDate || ''}
+                onChange={(val) => handlePartnerChange('fDate', val)}
+                disabled={disabled}
+              />
+            </div>
 
-          {/* Client / Sales Agent Searchable Combobox (SalesAgentID) */}
-          <div className="space-y-1.5">
-            <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1 uppercase tracking-wider" title="SalesAgentID: Client/Sales Agent ID">
-              <UserCheck className="h-3 w-3 text-primary" />
-              Client / Agent
-              <span className="text-[9px] font-mono text-muted-foreground/60 font-normal">SalesAgentID</span>
-            </Label>
-            <PartnerCombobox
-              type="agent"
-              value={metadata.salesAgentId || ''}
-              onChange={(code) => handlePartnerChange('salesAgentId', code)}
-              disabled={disabled}
-              placeholder="Search agent..."
-            />
-          </div>
+            {/* Customer */}
+            <div className="space-y-1.5 min-w-0">
+              <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1.5 uppercase tracking-wider whitespace-nowrap" title="ERP Column: CustID (Customer ID and Company Name)">
+                <Building2 className="h-3 w-3 text-primary shrink-0" />
+                Customer
+              </Label>
+              <PartnerCombobox
+                type="customer"
+                value={metadata.custId || ''}
+                onChange={(code) => handlePartnerChange('custId', code)}
+                disabled={disabled}
+                placeholder="Search customer..."
+              />
+            </div>
 
-          {/* Invoice ID (F_Pur_inv_orginal) */}
-          <div className="space-y-1.5">
-            <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1 uppercase tracking-wider" title="F_Pur_inv_orginal: Original invoice number">
-              <Hash className="h-3 w-3 text-primary" />
-              Invoice ID
-              <span className="text-[9px] font-mono text-muted-foreground/60 font-normal">F_Pur_inv_orginal</span>
-            </Label>
-            <Input 
-              name="purInvOriginal"
-              value={metadata.purInvOriginal || ''} 
-              onChange={handleChange} 
-              disabled={disabled}
-              placeholder="e.g. INV-9821"
-              className="h-9 font-medium"
-            />
-          </div>
+            {/* Client / Sales Agent */}
+            <div className="space-y-1.5 min-w-0">
+              <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1.5 uppercase tracking-wider whitespace-nowrap" title="ERP Column: SalesAgentID (Sales Agent ID)">
+                <UserCheck className="h-3 w-3 text-primary shrink-0" />
+                Client / Agent
+              </Label>
+              <PartnerCombobox
+                type="agent"
+                value={metadata.salesAgentId || ''}
+                onChange={(code) => handlePartnerChange('salesAgentId', code)}
+                disabled={disabled}
+                placeholder="Search agent..."
+              />
+            </div>
 
-          {/* Invoice Date (F_Date_Supp) */}
-          <div className="space-y-1.5">
-            <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1 uppercase tracking-wider" title="F_Date_Supp: Customer invoice issue date">
-              <Calendar className="h-3 w-3 text-primary" />
-              Invoice Date
-              <span className="text-[9px] font-mono text-muted-foreground/60 font-normal">F_Date_Supp</span>
-            </Label>
-            <DatePicker
-              value={metadata.fDateSupp || ''}
-              onChange={(val) => handlePartnerChange('fDateSupp', val)}
-              disabled={disabled}
-            />
+            {/* Invoice ID */}
+            <div className="space-y-1.5 min-w-0">
+              <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1.5 uppercase tracking-wider whitespace-nowrap" title="ERP Column: F_Pur_inv_orginal (Original invoice number)">
+                <Hash className="h-3 w-3 text-primary shrink-0" />
+                Invoice ID
+              </Label>
+              <Input
+                name="purInvOriginal"
+                value={metadata.purInvOriginal || ''}
+                onChange={handleChange}
+                disabled={disabled}
+                placeholder="e.g. INV-9821"
+                className="h-9 font-mono font-medium"
+              />
+            </div>
+
+            {/* Invoice Date */}
+            <div className="space-y-1.5 min-w-0">
+              <Label className="text-[11px] font-bold text-muted-foreground flex items-center gap-1.5 uppercase tracking-wider whitespace-nowrap" title="ERP Column: F_Date_Supp (Customer invoice issue date)">
+                <Calendar className="h-3 w-3 text-primary shrink-0" />
+                Invoice Date
+              </Label>
+              <DatePicker
+                value={metadata.fDateSupp || ''}
+                onChange={(val) => handlePartnerChange('fDateSupp', val)}
+                disabled={disabled}
+              />
+            </div>
           </div>
-        </div>
+        )
       )}
     </Card>
   );

@@ -15,7 +15,7 @@ import { resolveBarcodeAlias } from '../services/barcodeAliasService.js';
 import { findExactOrCanonical } from '../services/masterSearchService.js';
 import { generateExcelFile } from '../services/excelService.js';
 import { matchPartnerFromText, getPartner } from '../services/partnerStoreService.js';
-import db from '../database/db.js';
+import db, { computeLineSummary } from '../database/db.js';
 
 const router = express.Router();
 
@@ -408,6 +408,7 @@ router.post('/extract-invoice', upload.fields([{ name: 'invoice' }, { name: 'inv
 
     if (historyId) {
       const existing = db.prepare('SELECT id FROM invoice_history WHERE id = ?').get(historyId);
+      const { itemCount, totalAmount } = computeLineSummary(extractedData.items || []);
       if (existing) {
         const updateStmt = db.prepare(`
           UPDATE invoice_history 
@@ -419,7 +420,9 @@ router.post('/extract-invoice', upload.fields([{ name: 'invoice' }, { name: 'inv
               status = 'extracted',
               line_items = ?,
               prompt_notes = ?,
-              invoice_grand_total = ?
+              invoice_grand_total = ?,
+              item_count = ?,
+              total_amount = ?
           WHERE id = ?
         `);
         updateStmt.run(
@@ -431,6 +434,8 @@ router.post('/extract-invoice', upload.fields([{ name: 'invoice' }, { name: 'inv
           JSON.stringify(extractedData.items || []),
           effectivePromptNotes,
           extractedData.invoiceGrandTotal ?? null,
+          itemCount,
+          totalAmount,
           historyId
         );
       } else {
@@ -440,9 +445,10 @@ router.post('/extract-invoice', upload.fields([{ name: 'invoice' }, { name: 'inv
 
     if (!historyId) {
       // Insert into DB with actual billType
+      const { itemCount, totalAmount } = computeLineSummary(extractedData.items || []);
       const insertStmt = db.prepare(`
-        INSERT INTO invoice_history (invoice_number, invoice_date, bill_type, partner_id, agent_id, status, line_items, prompt_notes, invoice_grand_total)
-        VALUES (?, ?, ?, ?, ?, 'extracted', ?, ?, ?)
+        INSERT INTO invoice_history (invoice_number, invoice_date, bill_type, partner_id, agent_id, status, line_items, prompt_notes, invoice_grand_total, item_count, total_amount)
+        VALUES (?, ?, ?, ?, ?, 'extracted', ?, ?, ?, ?, ?)
       `);
       
       const info = insertStmt.run(
@@ -453,7 +459,9 @@ router.post('/extract-invoice', upload.fields([{ name: 'invoice' }, { name: 'inv
         initialAgentId,
         JSON.stringify(extractedData.items || []),
         effectivePromptNotes,
-        extractedData.invoiceGrandTotal ?? null
+        extractedData.invoiceGrandTotal ?? null,
+        itemCount,
+        totalAmount
       );
       
       historyId = info.lastInsertRowid;
@@ -565,6 +573,7 @@ router.post('/re-extract/:id', async (req, res, next) => {
       }
     );
 
+    const { itemCount, totalAmount } = computeLineSummary(extractedData.items || []);
     const updateStmt = db.prepare(`
       UPDATE invoice_history
       SET invoice_number = COALESCE(NULLIF(?, ''), invoice_number),
@@ -572,7 +581,9 @@ router.post('/re-extract/:id', async (req, res, next) => {
           status = 'extracted',
           line_items = ?,
           prompt_notes = ?,
-          invoice_grand_total = ?
+          invoice_grand_total = ?,
+          item_count = ?,
+          total_amount = ?
       WHERE id = ?
     `);
     updateStmt.run(
@@ -581,6 +592,8 @@ router.post('/re-extract/:id', async (req, res, next) => {
       JSON.stringify(extractedData.items || []),
       effectivePromptNotes,
       extractedData.invoiceGrandTotal ?? null,
+      itemCount,
+      totalAmount,
       historyId
     );
 
@@ -620,6 +633,7 @@ router.post('/generate-excel', async (req, res, next) => {
       const savePath = path.join(invoiceDir, `${targetType}.xlsx`);
       await fs.writeFile(savePath, excelBuffer);
 
+      const { itemCount, totalAmount } = computeLineSummary(invoiceData.items || []);
       const updateStmt = db.prepare(`
         UPDATE invoice_history 
         SET status = 'generated', 
@@ -629,7 +643,9 @@ router.post('/generate-excel', async (req, res, next) => {
             store_id = ?, 
             invoice_number = COALESCE(NULLIF(?, ''), invoice_number),
             invoice_date = COALESCE(NULLIF(?, ''), invoice_date),
-            line_items = ?
+            line_items = ?,
+            item_count = ?,
+            total_amount = ?
         WHERE id = ?
       `);
       updateStmt.run(
@@ -640,6 +656,8 @@ router.post('/generate-excel', async (req, res, next) => {
         invoiceData.invoiceNumber || '',
         invoiceData.invoiceDate || '',
         JSON.stringify(invoiceData.items || []),
+        itemCount,
+        totalAmount,
         historyId
       );
     }

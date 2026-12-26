@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef, useDeferredValue } from 'react';
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -13,6 +13,7 @@ import {
   type MasterSearchResult,
 } from '@/services/api';
 import { getDefaults, DEFAULTS_UPDATED_EVENT } from '@/services/defaultsService';
+import { normalizeArabic } from '@/services/partnerService';
 import {
   Plus,
   Trash2,
@@ -32,6 +33,7 @@ import {
   Filter,
   TrendingUp,
   X,
+  PanelRight,
 } from 'lucide-react';
 import { ImagePanel } from '@/components/workspace/ImagePanel';
 import { MasterSearchDialog } from '@/components/workspace/MasterSearchDialog';
@@ -55,14 +57,18 @@ interface FixMenuState {
   left: number;
 }
 
+type EditableGridCol = 'barcode' | 'product_name' | 'quantity' | 'price';
+
 interface LineItemRowProps {
   item: LineItem;
   index: number;
+  visibleIdx: number;
   isSelected: boolean;
   disabled: boolean;
   priceVarianceThresholdPct: number;
   onSelectRow: (index: number, checked: boolean) => void;
   onCellChange: (index: number, field: keyof LineItem, value: string) => void;
+  onGridKeyDown: (e: React.KeyboardEvent<HTMLInputElement>, visibleIdx: number, col: EditableGridCol) => void;
   onDeleteRow: (index: number) => void;
   onOpenFixMenu: (index: number, item: LineItem, anchorEl: HTMLElement) => void;
   onOpenMasterSearch: (index: number, item: LineItem) => void;
@@ -71,11 +77,13 @@ interface LineItemRowProps {
 const LineItemRow = React.memo<LineItemRowProps>(({
   item,
   index,
+  visibleIdx,
   isSelected,
   disabled,
   priceVarianceThresholdPct,
   onSelectRow,
   onCellChange,
+  onGridKeyDown,
   onDeleteRow,
   onOpenFixMenu,
   onOpenMasterSearch,
@@ -119,8 +127,11 @@ const LineItemRow = React.memo<LineItemRowProps>(({
       <TableCell className="p-2">
         <div className="flex items-center gap-1.5">
           <Input
+            data-grid-row={visibleIdx}
+            data-grid-col="barcode"
             value={item.barcode}
             onChange={(e) => onCellChange(index, 'barcode', e.target.value)}
+            onKeyDown={(e) => onGridKeyDown(e, visibleIdx, 'barcode')}
             disabled={disabled}
             placeholder="Barcode..."
             className={`h-8 bg-transparent border-transparent hover:border-border/80 focus:bg-background focus:border-ring text-[13px] font-mono tabular-nums font-medium placeholder:text-muted-foreground/40 rounded-lg shadow-none ${
@@ -164,8 +175,11 @@ const LineItemRow = React.memo<LineItemRowProps>(({
 
       <TableCell className="p-2">
         <Input
+          data-grid-row={visibleIdx}
+          data-grid-col="product_name"
           value={item.product_name}
           onChange={(e) => onCellChange(index, 'product_name', e.target.value)}
+          onKeyDown={(e) => onGridKeyDown(e, visibleIdx, 'product_name')}
           disabled={disabled}
           dir="auto"
           placeholder="Item description..."
@@ -175,10 +189,13 @@ const LineItemRow = React.memo<LineItemRowProps>(({
 
       <TableCell className="p-2">
         <Input
+          data-grid-row={visibleIdx}
+          data-grid-col="quantity"
           type="number"
           min="1"
           value={item.quantity}
           onChange={(e) => onCellChange(index, 'quantity', e.target.value)}
+          onKeyDown={(e) => onGridKeyDown(e, visibleIdx, 'quantity')}
           disabled={disabled}
           className="h-8 px-2 text-right no-spinner bg-transparent border-transparent hover:border-border/80 focus:bg-background focus:border-ring text-[13px] font-mono tabular-nums font-medium text-foreground rounded-lg shadow-none"
         />
@@ -202,11 +219,14 @@ const LineItemRow = React.memo<LineItemRowProps>(({
             </span>
           )}
           <Input
+            data-grid-row={visibleIdx}
+            data-grid-col="price"
             type="number"
             step="0.01"
             min="0"
             value={item.price}
             onChange={(e) => onCellChange(index, 'price', e.target.value)}
+            onKeyDown={(e) => onGridKeyDown(e, visibleIdx, 'price')}
             disabled={disabled}
             className="h-8 w-28 px-2 text-right no-spinner bg-transparent border-transparent hover:border-border/80 focus:bg-background focus:border-ring text-[13px] font-mono tabular-nums font-medium text-foreground rounded-lg shadow-none"
           />
@@ -252,6 +272,11 @@ interface DataGridPanelProps {
   onReExtract?: (notes: string) => void;
   canReExtract?: boolean;
   onRevalidateMaster?: () => void;
+  searchQuery?: string;
+  onClearSearch?: () => void;
+  isSplitView?: boolean;
+  onToggleSplitView?: () => void;
+  openDocModalSignal?: number;
 }
 
 export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
@@ -272,6 +297,11 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
   onReExtract,
   canReExtract = false,
   onRevalidateMaster,
+  searchQuery = '',
+  onClearSearch,
+  isSplitView = false,
+  onToggleSplitView,
+  openDocModalSignal = 0,
 }) => {
   const disabled = uiStatus !== 'idle';
   const lineItemsRef = useRef<LineItem[]>(lineItems);
@@ -361,6 +391,32 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
       setScrollTop(nextTop);
     });
   }, [openFixMenu]);
+
+  const handleGridKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLInputElement>, visibleIdx: number, col: EditableGridCol) => {
+      let delta = 0;
+      if (e.key === 'ArrowDown' || (e.key === 'Enter' && !e.shiftKey)) {
+        delta = 1;
+      } else if (e.key === 'ArrowUp' || (e.key === 'Enter' && e.shiftKey)) {
+        delta = -1;
+      } else {
+        return;
+      }
+      e.preventDefault();
+      const targetIdx = visibleIdx + delta;
+      const container = scrollContainerRef.current;
+      if (!container || targetIdx < 0) return;
+      const targetInput = container.querySelector<HTMLInputElement>(
+        `input[data-grid-row="${targetIdx}"][data-grid-col="${col}"]`
+      );
+      if (targetInput) {
+        targetInput.focus();
+        targetInput.select();
+        targetInput.scrollIntoView({ block: 'nearest' });
+      }
+    },
+    []
+  );
 
   const handleCellChange = useCallback((index: number, field: keyof LineItem, value: string) => {
     setLineItems(prev => {
@@ -513,6 +569,13 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
   const [showReExtractModal, setShowReExtractModal] = useState<boolean>(false);
   const [draftNotes, setDraftNotes] = useState<string>(promptNotes);
   const [saveAsPartnerRule, setSaveAsPartnerRule] = useState<boolean>(false);
+  const deferredSearch = useDeferredValue((searchQuery || '').trim());
+
+  useEffect(() => {
+    if (openDocModalSignal > 0) {
+      setShowDocModal(true);
+    }
+  }, [openDocModalSignal]);
 
   const openReExtractModal = () => {
     setDraftNotes(promptNotes || '');
@@ -568,28 +631,42 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
     }
   }, [gridFilter, notFoundCount, priceAlertCount]);
 
-  // Reset scroll to top when filter changes
+  // Reset scroll to top when filter or search changes
   useEffect(() => {
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
       setScrollTop(0);
     }
-  }, [gridFilter]);
+  }, [gridFilter, deferredSearch]);
 
-  // Preserve original array indices when filtered so edits/deletes/fixes always target the exact underlying row
+  // Preserve original array indices when filtered or searched so edits/deletes/fixes target the exact underlying row
   const visibleRows = useMemo(() => {
     const minThreshold = priceVarianceThresholdPct <= 0 ? 0.01 : priceVarianceThresholdPct;
+    const qRaw = deferredSearch.toLowerCase();
+    const qNorm = qRaw ? normalizeArabic(deferredSearch) : '';
+
     return lineItems
       .map((item, originalIndex) => ({ item, originalIndex }))
       .filter(({ item }) => {
-        if (gridFilter === 'missing') return item.masterFound === false;
+        if (gridFilter === 'missing' && item.masterFound !== false) return false;
         if (gridFilter === 'price-alerts') {
           const pct = getPriceVariancePct(item);
-          return pct !== null && Math.abs(pct) >= minThreshold;
+          if (pct === null || Math.abs(pct) < minThreshold) return false;
+        }
+        if (qRaw) {
+          const barcode = String(item.barcode || '').toLowerCase();
+          const nameRaw = String(item.product_name || '').toLowerCase();
+          const nameNorm = normalizeArabic(item.product_name || '');
+          if (!barcode.includes(qRaw) && !nameRaw.includes(qRaw) && !nameNorm.includes(qNorm)) {
+            return false;
+          }
         }
         return true;
       });
-  }, [lineItems, gridFilter, priceVarianceThresholdPct]);
+  }, [lineItems, gridFilter, priceVarianceThresholdPct, deferredSearch]);
+
+  const isFiltered = gridFilter !== 'all' || deferredSearch.length > 0;
+  const barcodeColClass = notFoundCount > 0 ? 'w-[255px] min-w-[235px]' : 'w-[175px] min-w-[165px]';
 
   // Virtual windowing slice (renders only ~30 rows instead of 260+ DOM rows)
   const useVirtual = visibleRows.length > 45;
@@ -624,7 +701,7 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
           </div>
           <h3 className="text-sm font-bold text-foreground tracking-tight">Line Items</h3>
           <Badge variant="secondary" className="text-[11px] font-mono tabular-nums font-semibold px-2 py-0.5">
-            {gridFilter !== 'all' ? `${visibleRows.length} / ${lineItems.length}` : lineItems.length}
+            {isFiltered ? `${visibleRows.length} / ${lineItems.length}` : lineItems.length}
           </Badge>
 
           {notFoundCount > 0 && (
@@ -694,13 +771,30 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
             </Button>
           )}
 
+          {hasImages && onToggleSplitView && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onToggleSplitView}
+              className={`hidden lg:inline-flex gap-1.5 h-8 text-xs font-medium rounded-xl ${
+                isSplitView
+                  ? 'bg-primary/15 text-primary hover:bg-primary/20 border border-primary/30'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+              title={isSplitView ? 'Hide side-by-side source viewer' : 'Show source document side-by-side while editing'}
+            >
+              <PanelRight className="h-3.5 w-3.5" />
+              <span>Split</span>
+            </Button>
+          )}
+
           {hasImages && (
             <Button
               variant="ghost"
               size="sm"
               onClick={() => setShowDocModal(true)}
               className="gap-1.5 h-8 text-xs font-medium text-muted-foreground hover:text-foreground rounded-xl"
-              title="Preview original uploaded invoice document"
+              title="Open original uploaded invoice document in fullscreen modal"
             >
               <FileImage className="h-3.5 w-3.5 text-primary" />
               <span>Source</span>
@@ -752,21 +846,30 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
         </div>
       </div>
 
-      {/* Active Filter Banner */}
-      {gridFilter !== 'all' && (
-        <div className="px-6 py-2 bg-muted/40 border-b border-border flex items-center justify-between text-xs shrink-0">
+      {/* Active Filter / Search Banner */}
+      {isFiltered && (
+        <div className="px-5 py-2 bg-muted/40 border-b border-border flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
           <div className="flex items-center gap-2 text-foreground font-medium">
-            <Filter className="h-3.5 w-3.5 text-primary" />
+            {deferredSearch ? (
+              <Search className="h-3.5 w-3.5 text-primary" />
+            ) : (
+              <Filter className="h-3.5 w-3.5 text-primary" />
+            )}
             <span>
-              {gridFilter === 'missing'
-                ? `Filtering to ${visibleRows.length} Missing items not found in Master Catalog`
-                : `Filtering to ${visibleRows.length} items with ≥ ±${priceVarianceThresholdPct}% variance vs Master Cost`}
+              {deferredSearch && gridFilter === 'all'
+                ? `Showing ${visibleRows.length} of ${lineItems.length} rows matching "${deferredSearch}"`
+                : gridFilter === 'missing'
+                ? `Filtering to ${visibleRows.length} Missing items${deferredSearch ? ` matching "${deferredSearch}"` : ' not found in Master Catalog'}`
+                : `Filtering to ${visibleRows.length} items with ≥ ±${priceVarianceThresholdPct}% variance${deferredSearch ? ` matching "${deferredSearch}"` : ' vs Master Cost'}`}
             </span>
           </div>
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => setGridFilter('all')}
+            onClick={() => {
+              setGridFilter('all');
+              if (onClearSearch) onClearSearch();
+            }}
             className="h-6 px-2 text-xs font-semibold text-primary hover:bg-primary/10 rounded-lg gap-1"
           >
             <X className="h-3 w-3" />
@@ -781,7 +884,7 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
         onScroll={handleTableScroll}
         className="flex-1 overflow-auto bg-card relative"
       >
-        <table className="w-full caption-bottom text-sm">
+        <table className="w-full min-w-[760px] caption-bottom text-sm">
           <TableHeader className="bg-card sticky top-0 z-10 border-b border-border shadow-[0_1px_0_0_hsl(var(--border))]">
             <TableRow className="border-b-0 hover:bg-transparent bg-muted/30">
               <TableHead className="w-[40px] text-center p-0 align-middle">
@@ -793,13 +896,13 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
                   title="Select All"
                 />
               </TableHead>
-              <TableHead className="w-[50px] text-center text-[11px] font-bold text-muted-foreground uppercase tracking-wider">#</TableHead>
-              <TableHead className="w-[285px] text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Barcode / SKU</TableHead>
-              <TableHead className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Product Description</TableHead>
-              <TableHead className="w-[96px] text-right pr-4 text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Qty</TableHead>
-              <TableHead className="w-[180px] text-right pr-4 text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Price</TableHead>
-              <TableHead className="w-[130px] text-right pr-4 text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Total</TableHead>
-              <TableHead className="w-[48px]"></TableHead>
+              <TableHead className="w-[46px] text-center text-[11px] font-bold text-muted-foreground uppercase tracking-wider">#</TableHead>
+              <TableHead className={`${barcodeColClass} whitespace-nowrap text-[11px] font-bold text-muted-foreground uppercase tracking-wider`}>Barcode / SKU</TableHead>
+              <TableHead className="min-w-[180px] text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Product Description</TableHead>
+              <TableHead className="w-[82px] text-right pr-4 whitespace-nowrap text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Qty</TableHead>
+              <TableHead className="w-[155px] text-right pr-4 whitespace-nowrap text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Price</TableHead>
+              <TableHead className="w-[118px] text-right pr-4 whitespace-nowrap text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Total</TableHead>
+              <TableHead className="w-[44px]"></TableHead>
             </TableRow>
           </TableHeader>
 
@@ -845,21 +948,37 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
                     <td colSpan={8} style={{ height: `${topSpacerHeight}px`, padding: 0, border: 0 }} />
                   </tr>
                 )}
-                {renderedRows.map(({ item, originalIndex }) => (
-                  <LineItemRow
-                    key={item.id || originalIndex}
-                    item={item}
-                    index={originalIndex}
-                    isSelected={selectedIndices.has(originalIndex)}
-                    disabled={disabled}
-                    priceVarianceThresholdPct={priceVarianceThresholdPct}
-                    onSelectRow={handleSelectRow}
-                    onCellChange={handleCellChange}
-                    onDeleteRow={handleDeleteRow}
-                    onOpenFixMenu={handleOpenFixMenu}
-                    onOpenMasterSearch={handleOpenMasterSearch}
-                  />
-                ))}
+                {renderedRows.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={8} className="h-40 text-center">
+                      <div className="flex flex-col items-center justify-center gap-1.5 text-muted-foreground">
+                        <Search className="h-5 w-5 text-muted-foreground/60" />
+                        <p className="text-xs font-semibold text-foreground">No matching line items</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Try a different barcode or product name, or clear the active filter.
+                        </p>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  renderedRows.map(({ item, originalIndex }, sliceIdx) => (
+                    <LineItemRow
+                      key={item.id || originalIndex}
+                      item={item}
+                      index={originalIndex}
+                      visibleIdx={startIdx + sliceIdx}
+                      isSelected={selectedIndices.has(originalIndex)}
+                      disabled={disabled}
+                      priceVarianceThresholdPct={priceVarianceThresholdPct}
+                      onSelectRow={handleSelectRow}
+                      onCellChange={handleCellChange}
+                      onGridKeyDown={handleGridKeyDown}
+                      onDeleteRow={handleDeleteRow}
+                      onOpenFixMenu={handleOpenFixMenu}
+                      onOpenMasterSearch={handleOpenMasterSearch}
+                    />
+                  ))
+                )}
                 {bottomSpacerHeight > 0 && (
                   <tr aria-hidden="true" className="border-0">
                     <td colSpan={8} style={{ height: `${bottomSpacerHeight}px`, padding: 0, border: 0 }} />

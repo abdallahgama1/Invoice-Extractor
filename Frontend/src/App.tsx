@@ -8,6 +8,7 @@ import { IncircleDashboard } from '@/components/dashboard/IncircleDashboard';
 import { BatchUploadDialog, type UploadPresetContext } from '@/components/dashboard/BatchUploadDialog';
 import { ControlPanel } from '@/components/workspace/ControlPanel';
 import { DataGridPanel } from '@/components/workspace/DataGridPanel';
+import { ImagePanel } from '@/components/workspace/ImagePanel';
 import { PartnersPage } from '@/components/partners/PartnersPage';
 import { DefaultsPage } from '@/components/settings/DefaultsPage';
 import { getPartners, initPartnersFromServer, PARTNERS_UPDATED_EVENT, type Partner } from '@/services/partnerService';
@@ -17,14 +18,42 @@ import { Button } from '@/components/ui/button';
 import { ThemeProvider } from '@/components/theme-provider';
 import * as api from '@/services/api';
 
+const SPLIT_VIEW_KEY = 'incircle_workspace_split_view';
+const SPLIT_WIDTH_KEY = 'incircle_workspace_split_pct';
+
 function AppContent() {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
   const [currentView, setCurrentView] = useState<NavView>('dashboard');
-  const [searchQuery, setSearchQuery] = useState<string>('');
+
+  // Independent per-view search states so searching invoices never leaks into line items or partners
+  const [dashboardSearch, setDashboardSearch] = useState<string>('');
+  const [workspaceSearch, setWorkspaceSearch] = useState<string>('');
+  const [partnerSearch, setPartnerSearch] = useState<string>('');
+
   const [historyInvoices, setHistoryInvoices] = useState<any[]>([]);
   const [partnerCount, setPartnerCount] = useState<number>(() => getPartners().length);
   const [isBatchDialogOpen, setIsBatchDialogOpen] = useState<boolean>(false);
   const [uploadPreset, setUploadPreset] = useState<UploadPresetContext | null>(null);
+
+  // Side-by-side Split View state (persisted in localStorage)
+  const [isSplitView, setIsSplitView] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SPLIT_VIEW_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [splitRightPct, setSplitRightPct] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(SPLIT_WIDTH_KEY));
+      return saved >= 26 && saved <= 58 ? saved : 40;
+    } catch {
+      return 40;
+    }
+  });
+  const [isResizingSplit, setIsResizingSplit] = useState<boolean>(false);
+  const [openDocModalSignal, setOpenDocModalSignal] = useState<number>(0);
 
   const batchQueue = useBatchQueue();
 
@@ -64,6 +93,47 @@ function AppContent() {
     validateAllPrices,
   } = useWorkspace();
 
+  const toggleSplitView = useCallback(() => {
+    setIsSplitView(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SPLIT_VIEW_KEY, String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  // Drag-resize handler for the Split View divider
+  const handleStartSplitResize = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    setIsResizingSplit(true);
+
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      const container = splitContainerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const rightPx = rect.right - moveEvent.clientX;
+      const pct = Math.min(58, Math.max(26, Math.round((rightPx / rect.width) * 100)));
+      setSplitRightPct(pct);
+    };
+
+    const onMouseUp = () => {
+      setIsResizingSplit(false);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      setSplitRightPct(current => {
+        try {
+          localStorage.setItem(SPLIT_WIDTH_KEY, String(current));
+        } catch {}
+        return current;
+      });
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  }, []);
+
   // Load real history records from SQLite database
   const refreshHistory = useCallback(async () => {
     try {
@@ -96,6 +166,7 @@ function AppContent() {
   const handleOpenDefaultUpload = useCallback(() => openUploadDialog(null), [openUploadDialog]);
 
   const handleCreateBlankInvoice = useCallback(() => {
+    setWorkspaceSearch('');
     createNewInvoice();
     setCurrentView('workspace');
   }, [createNewInvoice]);
@@ -106,6 +177,7 @@ function AppContent() {
   }, [refreshHistory]);
 
   const handleClearAndBack = useCallback(() => {
+    setWorkspaceSearch('');
     createNewInvoice();
     refreshHistory();
     setCurrentView('dashboard');
@@ -113,6 +185,7 @@ function AppContent() {
 
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
+      setWorkspaceSearch('');
       handleFileUpload(Array.from(e.target.files)).then(() => {
         refreshHistory();
       });
@@ -122,6 +195,7 @@ function AppContent() {
   };
 
   const handleSelectInvoice = useCallback((id: number) => {
+    setWorkspaceSearch('');
     loadHistoryItem(id);
     setCurrentView('workspace');
   }, [loadHistoryItem]);
@@ -155,6 +229,7 @@ function AppContent() {
   }, [historyId, clearWorkspace, refreshHistory]);
 
   const handleCombineUpload = useCallback((files: File[], opts: { billType: 'OrderBills' | 'SalesBills'; partnerId?: string; promptNotes?: string }) => {
+    setWorkspaceSearch('');
     createNewInvoice();
     handleFileUpload(files, opts.promptNotes, {
       billType: opts.billType,
@@ -170,23 +245,42 @@ function AppContent() {
     return undefined;
   };
 
+  const activeHeaderSearch =
+    currentView === 'workspace'
+      ? workspaceSearch
+      : currentView === 'partners'
+      ? partnerSearch
+      : dashboardSearch;
+
+  const handleHeaderSearchChange = useCallback(
+    (val: string) => {
+      if (currentView === 'workspace') setWorkspaceSearch(val);
+      else if (currentView === 'partners') setPartnerSearch(val);
+      else if (currentView === 'dashboard') setDashboardSearch(val);
+    },
+    [currentView]
+  );
+
+  const hasSourceDocs = sourceImageUrls.length > 0 || Boolean(sourceImageUrl);
+  const showEmbeddedSplit = isSplitView && hasSourceDocs;
+
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground antialiased font-sans transition-colors duration-200">
       {/* Hidden File Input accessible globally */}
-      <input 
+      <input
         id="main-file-input"
-        type="file" 
+        type="file"
         multiple
-        ref={fileInputRef} 
-        onChange={onFileChange} 
+        ref={fileInputRef}
+        onChange={onFileChange}
         accept="image/*,application/pdf,.xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-        className="hidden" 
+        className="hidden"
       />
 
       {/* Non-blocking AI Loading Toast */}
       {(uiStatus === 'extracting' || uiStatus === 'compiling') && (
-        <LoadingOverlay 
-          message={getOverlayMessage()} 
+        <LoadingOverlay
+          message={getOverlayMessage()}
           onCancel={() => setUiStatus('idle')}
         />
       )}
@@ -213,10 +307,10 @@ function AppContent() {
             <span className="h-2.5 w-2.5 rounded-full bg-destructive animate-ping shrink-0" />
             <span className="text-xs font-semibold">{errorMessage}</span>
           </div>
-          <Button 
-            variant="ghost" 
-            size="sm" 
-            onClick={() => window.location.reload()} 
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => window.location.reload()}
             className="text-xs text-destructive hover:bg-destructive/10 rounded-lg h-7 px-2"
           >
             Dismiss
@@ -269,16 +363,20 @@ function AppContent() {
 
       {/* 2. Main Viewport */}
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-background">
-        {/* Top Header */}
+        {/* Slim 56px Context-Aware Top Header */}
         <IncircleHeader
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
+          currentView={currentView}
+          searchQuery={activeHeaderSearch}
+          onSearchChange={handleHeaderSearchChange}
         />
 
-        {/* Scrollable Viewport — pure Obsidian Black / Soft Paper canvas so elevated cards lift cleanly */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-5 bg-background">
+        {/* Viewport Container: flex-fixed in Workspace so ControlPanel collapse auto-expands the grid with zero double scroll */}
+        <main
+          className={`flex-1 bg-background p-4 sm:p-5 ${
+            currentView === 'workspace' ? 'overflow-hidden flex flex-col min-h-0' : 'overflow-y-auto'
+          }`}
+        >
           {currentView === 'dashboard' ? (
-            /* Real Invoices Dashboard with Full Table */
             <IncircleDashboard
               onSelectInvoice={handleSelectInvoice}
               onDeleteInvoice={handleDeleteInvoice}
@@ -289,11 +387,12 @@ function AppContent() {
               onBatchUploadClick={handleOpenDefaultUpload}
               onCreateBlankClick={handleCreateBlankInvoice}
               batchRunningCount={batchQueue.stats.queued + batchQueue.stats.extracting}
-              searchQuery={searchQuery}
+              searchQuery={dashboardSearch}
             />
           ) : currentView === 'partners' ? (
-            /* Dedicated Partners (Suppliers & Customers) Directory */
             <PartnersPage
+              searchQuery={partnerSearch}
+              onSearchChange={setPartnerSearch}
               onSelectPartnerForStudio={(partner: Partner) => {
                 if (partner.type === 'supplier') {
                   setLastBillType('OrderBills');
@@ -310,6 +409,7 @@ function AppContent() {
                     promptNotes: partner.aiPromptNotes || '',
                   });
                 } else {
+                  setWorkspaceSearch('');
                   createNewInvoice();
                   setMetadata(prev => ({ ...prev, orderAgentId: partner.code, salesAgentId: partner.code }));
                   setCurrentView('workspace');
@@ -318,12 +418,10 @@ function AppContent() {
               onOpenInvoiceStudio={() => openUploadDialog(null)}
             />
           ) : currentView === 'defaults' ? (
-            /* Default Values Settings Page */
             <DefaultsPage />
           ) : (
-            /* Invoice Editor Workspace */
-            <div className="flex flex-col h-full gap-4 w-full">
-              {/* Full Width Enhanced ERP Destination Metadata Banner */}
+            /* Invoice Editor Workspace with Responsive Collapsible Header & Optional Side-by-Side Split View */
+            <div className="flex flex-col flex-1 min-h-0 gap-3.5 w-full">
               <ControlPanel
                 metadata={metadata}
                 setMetadata={setMetadata}
@@ -335,27 +433,68 @@ function AppContent() {
                 hasLineItems={lineItems.length > 0}
               />
 
-              {/* Line Items Data Grid Panel - Full Width */}
-              <div className="flex-1 flex flex-col h-[calc(100vh-13.5rem)] min-h-[480px] overflow-hidden">
-                <DataGridPanel
-                  lineItems={lineItems}
-                  setLineItems={setLineItems}
-                  uiStatus={uiStatus}
-                  billType={metadata.billType}
-                  invoiceGrandTotal={invoiceGrandTotal}
-                  activePartner={activePartner}
-                  onSavePartnerRule={savePartnerRule}
-                  sourceImageUrl={sourceImageUrl}
-                  sourceImageUrls={sourceImageUrls}
-                  activeImageIndex={activeImageIndex}
-                  onSelectImageIndex={setActiveImageIndex}
-                  onFileUpload={(files) => handleFileUpload(files)}
-                  onExportClick={exportToExcel}
-                  promptNotes={promptNotes}
-                  onReExtract={handleReExtract}
-                  canReExtract={Boolean(historyId && (sourceImageUrls.length > 0 || sourceImageUrl))}
-                  onRevalidateMaster={validateAllPrices}
-                />
+              <div
+                ref={splitContainerRef}
+                className={`flex-1 flex min-h-0 overflow-hidden ${isResizingSplit ? 'select-none cursor-col-resize' : ''}`}
+              >
+                {/* Left / Main Pane: Virtualized Line Items Grid */}
+                <div className="flex-1 min-w-0 flex flex-col min-h-0 overflow-hidden">
+                  <DataGridPanel
+                    lineItems={lineItems}
+                    setLineItems={setLineItems}
+                    uiStatus={uiStatus}
+                    billType={metadata.billType}
+                    invoiceGrandTotal={invoiceGrandTotal}
+                    activePartner={activePartner}
+                    onSavePartnerRule={savePartnerRule}
+                    sourceImageUrl={sourceImageUrl}
+                    sourceImageUrls={sourceImageUrls}
+                    activeImageIndex={activeImageIndex}
+                    onSelectImageIndex={setActiveImageIndex}
+                    onFileUpload={(files) => handleFileUpload(files)}
+                    onExportClick={exportToExcel}
+                    promptNotes={promptNotes}
+                    onReExtract={handleReExtract}
+                    canReExtract={Boolean(historyId && hasSourceDocs)}
+                    onRevalidateMaster={validateAllPrices}
+                    searchQuery={workspaceSearch}
+                    onClearSearch={() => setWorkspaceSearch('')}
+                    isSplitView={showEmbeddedSplit}
+                    onToggleSplitView={toggleSplitView}
+                    openDocModalSignal={openDocModalSignal}
+                  />
+                </div>
+
+                {/* Desktop Side-by-Side Resizable Source Document Viewer */}
+                {showEmbeddedSplit && (
+                  <>
+                    <div
+                      role="separator"
+                      aria-orientation="vertical"
+                      onMouseDown={handleStartSplitResize}
+                      title="Drag to resize Split View"
+                      className="hidden lg:flex w-3 shrink-0 items-center justify-center cursor-col-resize group"
+                    >
+                      <div className="w-1 h-12 rounded-full bg-border group-hover:bg-primary/70 transition-colors" />
+                    </div>
+                    <div
+                      style={{ width: `${splitRightPct}%` }}
+                      className="hidden lg:flex shrink-0 flex-col min-h-0 overflow-hidden"
+                    >
+                      <ImagePanel
+                        compact
+                        sourceImageUrl={sourceImageUrl}
+                        sourceImageUrls={sourceImageUrls}
+                        activeImageIndex={activeImageIndex}
+                        onSelectImageIndex={setActiveImageIndex}
+                        uiStatus={uiStatus}
+                        onFileSelect={(files) => handleFileUpload(files)}
+                        onExpandModal={() => setOpenDocModalSignal(n => n + 1)}
+                        onCloseSplit={toggleSplitView}
+                      />
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           )}
