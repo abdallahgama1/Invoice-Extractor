@@ -1,27 +1,34 @@
 # Invoice Extractor
 
-A full-stack application for automated invoice data extraction using multimodal AI (**Google Gemini**, **OpenRouter**, and **Z.AI**), featuring live Master Product Sheet validation, an interactive verification workspace, and ERP-ready Excel exports (`OrderBills.xlsx` / `SalesBills.xlsx`).
+A full-stack application for high-accuracy, high-speed invoice data extraction using multimodal AI (**Google Gemini / Gemma 4**, **OpenRouter**, and **Z.AI**), featuring a hybrid digital-PDF & deterministic-spreadsheet pipeline, in-memory fuzzy Master Product validation, supplier price-variance alerts, background batch queueing, and ERP-ready Excel exports (`OrderBills.xlsx` / `SalesBills.xlsx`).
 
 ---
 
-## Features
+## Key Features
 
-- **Multi-Provider AI Extraction:**
-  - **Google Gemini:** `gemini-flash-lite-latest` (Recommended Default), `gemini-flash-latest`, `gemini-4-hydrogen`
-  - **OpenRouter (Free Vision):** `dots-studio/dots-3-note-preview:free`
-  - **Z.AI (Zhipu GLM):** `glm-5.3-flash`
-  - Custom model ID support directly from the UI selector.
-- **Multi-Format Document Support:** Upload single or multi-page **Images** (`.jpg`, `.png`, `.webp`), **PDFs**, and **Spreadsheets** (`.xlsx`, `.xls`, `.csv`).
-- **Arabic & RTL Intelligence:**
-  - Automatic conversion of Eastern Arabic/Persian numerals (`٠-٩`) to standard Western digits (`0-9`).
-  - High-resolution vision (`MEDIA_RESOLUTION_HIGH`) and deterministic output (`temperature: 0`).
-  - Smart barcode resolution against the Master Product Sheet (including embedded EAN-13 codes and RTL-inverted local accessory codes like `8-BR-6` / `7-BT-1`).
-- **Live Master Product Validation:**
-  - Instantly highlights missing/unrecognized barcodes in **red** with a `Missing` badge inside the workspace grid before exporting.
-  - Compares extracted unit prices (reverse-calculated from `total / quantity`) against Master Cost prices.
-- **ERP-Ready Excel Export:**
-  - Generates `OrderBills.xlsx` (Purchase Orders) or `SalesBills.xlsx` (Sales Invoices) with an additional `extracted invoice` audit sheet where unfound items are highlighted in red.
-- **Persistent History & Partners:** SQLite storage (`Backend/database.sqlite`) for invoice history, customers/suppliers, and the Master Product catalog.
+### Smart Multi-Format Extraction Pipeline
+- **Deterministic Spreadsheets (`.xlsx`, `.xls`, `.csv`):** AI inspects only a compact preview to map column indices (honoring any custom prompt notes), then Node parses every row deterministically with SheetJS (`raw: true` — zero dropped rows and zero scientific notation on 13-digit EAN barcodes).
+- **Hybrid Digital & Scanned PDFs:** Extracts layout-aligned `(x, y)` vector text from digital PDFs with a quality gate (3×–5× faster with near-zero digit typos) and automatically splits scanned or custom-font PDFs into parallel 4-page vision chunks via `pdf-lib`.
+- **Multi-Photo Batching:** Automatically batches multi-page camera uploads with `MEDIA_RESOLUTION_HIGH` and bounded parallel execution.
+- **Grand Total Auto-Audit:** Captures the printed invoice footer total alongside extracted rows and compares `Σ(line totals)` against the printed grand total right in the workspace summary bar.
+
+### Multi-Provider AI Models & Custom Rules
+- **Google Gemini & Gemma 4:** `gemini-flash-lite-latest` (Recommended Default), `gemini-4-helium`, `gemini-flash-latest`, `gemini-4-hydrogen`, `gemma-4-26b-a4b-it`
+- **OpenRouter (Free Vision):** `nvidia/nemotron-3.5-super-vl:free`
+- **Z.AI (Zhipu GLM):** `glm-5.3-flash`
+- **Custom AI Prompt Notes & Per-Supplier Rules:** Attach one-off extraction instructions before uploading or when re-extracting, or save default AI extraction rules per Supplier/Customer in SQLite (or directly from the Re-extract dialog).
+- **Zero-AI Local Supplier Auto-Detection:** Matches digital PDF and spreadsheet headers locally (`< 1ms`, zero extra AI tokens) against SQLite partners to pre-select `SuppID`/`CustID` and automatically apply that supplier's saved AI rule.
+
+### Master Product Intelligence & Fast Review Workspace
+- **In-Memory 46k+ Product Index (`masterSearchService.js`):** Sub-millisecond exact, leading-zero, hyphen-stripped, and RTL local accessory (`8-BR-6` / `7-BT-1`) resolution, plus pigeonhole half-barcode Levenshtein (≤ 2) and Arabic/English token matching.
+- **1-Click `Fix?` Fuzzy Suggestions + Full Catalog Search:** Red **`Missing`** rows surface clickable 1-click suggestions (`1-digit typo`, `2-digit typo`, `Name match`) and a live **Search Master Product Catalog** dialog across all products.
+- **Missing-Only & Price-Alerts Grid Filters:** Toggle directly from the toolbar to review only missing barcodes or supplier price hikes/drops exceeding your configurable **Price Variance Alert Threshold** (default `±5%` in **Default Values**).
+- **Lag-Free Large Grid:** `React.memo` row rendering and persisted-field signature auto-save diffing keep 250+ row invoices instant to edit.
+- **Background Batch Upload Queue:** Upload multiple separate supplier invoices from the Dashboard and process them sequentially in the background with live progress, retry controls, and instant click-to-open review.
+
+### ERP-Ready Excel Export & Persistent SQLite Storage
+- Generates `OrderBills.xlsx` (Purchase Orders) or `SalesBills.xlsx` (Sales Invoices) plus an `extracted invoice` audit sheet highlighting unrecognized items in red.
+- SQLite (`Backend/database.sqlite`) persists `invoice_history`, `products_master`, and `partners` (with automatic migration from legacy browser storage).
 
 ---
 
@@ -64,7 +71,7 @@ Double-click **`Stop Invoice Extractor.bat`** to cleanly terminate the backgroun
 | Layer | Technology | Details |
 | :--- | :--- | :--- |
 | **Frontend** | React + TypeScript + Vite + Tailwind CSS | Built into `Frontend/dist` and served by Express |
-| **Backend** | Node.js + Express | Runs on port `11440` (`Backend/server.js`) |
-| **Database** | SQLite (`better-sqlite3`) | Stores `invoice_history` and `products_master` |
-| **Excel / CSV** | `exceljs` + `xlsx` (SheetJS) | Parses `.xls`/`.xlsx`/`.csv` and exports formatted `.xlsx` |
-| **AI SDK** | `@google/genai` + OpenAI-compatible HTTP | Supports Gemini, OpenRouter, and Z.AI |
+| **Backend** | Node.js + Express | Unified server on port `11440` (`Backend/server.js`) |
+| **Database** | SQLite (`better-sqlite3`) | Stores `invoice_history`, `products_master`, and `partners` |
+| **PDF & Sheets** | `pdfjs-dist`, `pdf-lib`, `xlsx` (SheetJS), `exceljs` | Hybrid digital/vision PDF parsing, deterministic sheet parsing, and formatted ERP `.xlsx` export |
+| **AI SDK** | `@google/genai` + OpenAI-compatible HTTP | Strict Gemini `responseSchema`, Gemma 4, OpenRouter, and Z.AI |

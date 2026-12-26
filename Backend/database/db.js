@@ -25,6 +25,8 @@ export const initDB = () => {
       status TEXT,
       line_items TEXT,
       image_path TEXT,
+      prompt_notes TEXT,
+      invoice_grand_total REAL,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `;
@@ -44,7 +46,24 @@ export const initDB = () => {
   `;
   db.exec(createProductsTableQuery);
 
-  // Migration: add f_date column if it doesn't exist (for existing databases)
+  const createPartnersTableQuery = `
+    CREATE TABLE IF NOT EXISTS partners (
+      code TEXT NOT NULL,
+      type TEXT NOT NULL CHECK(type IN ('supplier', 'customer', 'agent')),
+      name TEXT NOT NULL,
+      tax_number TEXT,
+      phone TEXT,
+      address TEXT,
+      notes TEXT,
+      ai_prompt_notes TEXT,
+      is_custom INTEGER DEFAULT 0,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (code, type)
+    )
+  `;
+  db.exec(createPartnersTableQuery);
+
+  // Migration: add f_date and prompt_notes columns if they don't exist (for existing databases)
   try {
     const columns = db.pragma('table_info(invoice_history)');
     const hasF_date = columns.some(col => col.name === 'f_date');
@@ -52,8 +71,18 @@ export const initDB = () => {
       db.exec(`ALTER TABLE invoice_history ADD COLUMN f_date TEXT`);
       console.log('Migration: Added f_date column to invoice_history.');
     }
+    const hasPromptNotes = columns.some(col => col.name === 'prompt_notes');
+    if (!hasPromptNotes) {
+      db.exec(`ALTER TABLE invoice_history ADD COLUMN prompt_notes TEXT`);
+      console.log('Migration: Added prompt_notes column to invoice_history.');
+    }
+    const hasGrandTotal = columns.some(col => col.name === 'invoice_grand_total');
+    if (!hasGrandTotal) {
+      db.exec(`ALTER TABLE invoice_history ADD COLUMN invoice_grand_total REAL`);
+      console.log('Migration: Added invoice_grand_total column to invoice_history.');
+    }
   } catch (e) {
-    console.error('Migration error (f_date):', e);
+    console.error('Migration error (invoice_history):', e);
   }
   
   // Clean up legacy mock data and normalize null bill_types

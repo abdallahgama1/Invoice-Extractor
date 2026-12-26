@@ -13,6 +13,7 @@ import {
   Hash,
   Phone,
   FileText,
+  Sparkles,
 } from 'lucide-react';
 import {
   getPartners,
@@ -74,6 +75,7 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({
   const [formPhone, setFormPhone] = useState('');
   const [formTaxNumber, setFormTaxNumber] = useState('');
   const [formNotes, setFormNotes] = useState('');
+  const [formAiPromptNotes, setFormAiPromptNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
   // Bulk Selection State
@@ -117,7 +119,8 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({
       const matchNameNorm = normalizeArabic(p.name).includes(qNorm);
       const matchPhone = p.phone?.toLowerCase().includes(qRaw);
       const matchNotes = p.notes && normalizeArabic(p.notes).includes(qNorm);
-      return matchCode || matchNameRaw || matchNameNorm || matchPhone || matchNotes;
+      const matchAiRule = p.aiPromptNotes && normalizeArabic(p.aiPromptNotes).includes(qNorm);
+      return matchCode || matchNameRaw || matchNameNorm || matchPhone || matchNotes || matchAiRule;
     });
   }, [partners, activeTab, searchQuery]);
 
@@ -162,6 +165,7 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({
     setFormPhone('');
     setFormTaxNumber('');
     setFormNotes('');
+    setFormAiPromptNotes('');
     setFormError(null);
     setIsModalOpen(true);
   };
@@ -176,6 +180,7 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({
     setFormPhone(partner.phone || '');
     setFormTaxNumber(partner.taxNumber || '');
     setFormNotes(partner.notes || '');
+    setFormAiPromptNotes(partner.aiPromptNotes || '');
     setFormError(null);
     setIsModalOpen(true);
   };
@@ -219,6 +224,7 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({
       phone: formPhone.trim() || undefined,
       taxNumber: formTaxNumber.trim() || undefined,
       notes: formNotes.trim() || undefined,
+      aiPromptNotes: formAiPromptNotes.trim() || undefined,
       isCustom: true,
     };
 
@@ -416,10 +422,22 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({
                     </TableCell>
 
                     <TableCell>
-                      <div className="flex flex-col">
-                        <span className="font-bold text-foreground text-xs" dir="auto">
-                          {partner.name}
-                        </span>
+                      <div className="flex flex-col gap-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-foreground text-xs" dir="auto">
+                            {partner.name}
+                          </span>
+                          {partner.aiPromptNotes && (
+                            <Badge
+                              variant="outline"
+                              title={`Saved AI Rule: ${partner.aiPromptNotes}`}
+                              className="px-1.5 py-0 text-[10px] font-semibold gap-1 bg-primary/10 text-primary border-primary/25"
+                            >
+                              <Sparkles className="w-2.5 h-2.5" />
+                              AI Rule
+                            </Badge>
+                          )}
+                        </div>
                         {partner.taxNumber && (
                           <span className="text-[11px] text-muted-foreground font-mono">
                             Tax Reg: {partner.taxNumber}
@@ -659,6 +677,25 @@ export const PartnersPage: React.FC<PartnersPageProps> = ({
                 placeholder="Additional delivery address or billing notes..."
                 className="h-9"
               />
+            </div>
+
+            {/* AI Extraction Rule */}
+            <div className="space-y-1.5">
+              <Label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
+                <Sparkles className="w-3 h-3 text-primary" />
+                AI Extraction Rule (Optional)
+              </Label>
+              <textarea
+                value={formAiPromptNotes}
+                onChange={(e) => setFormAiPromptNotes(e.target.value)}
+                rows={3}
+                dir="auto"
+                placeholder="e.g. Notice that the barcode is the second column from the right. Ignore bonus items with 0 total."
+                className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-2 focus:ring-ring/40 resize-y min-h-[72px]"
+              />
+              <p className="text-[10px] text-muted-foreground">
+                Automatically pre-fills AI Prompt Notes whenever this partner is selected for invoice extraction.
+              </p>
             </div>
 
             <DialogFooter className="pt-3 border-t border-border gap-2 sm:gap-2">

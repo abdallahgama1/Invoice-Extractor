@@ -1,14 +1,17 @@
 import React, { useRef, useState, useEffect } from 'react';
+import { Loader2, Layers } from 'lucide-react';
 import { useWorkspace, INVOICE_HISTORY_UPDATED_EVENT } from '@/hooks/useWorkspace';
+import { useBatchQueue } from '@/hooks/useBatchQueue';
 import { IncircleSidebar, type NavView } from '@/components/layout/IncircleSidebar';
 import { IncircleHeader } from '@/components/layout/IncircleHeader';
 import { IncircleDashboard } from '@/components/dashboard/IncircleDashboard';
+import { BatchUploadDialog } from '@/components/dashboard/BatchUploadDialog';
 import { ControlPanel } from '@/components/workspace/ControlPanel';
 import { DataGridPanel } from '@/components/workspace/DataGridPanel';
 import { NewInvoiceLanding } from '@/components/workspace/NewInvoiceLanding';
 import { PartnersPage } from '@/components/partners/PartnersPage';
 import { DefaultsPage } from '@/components/settings/DefaultsPage';
-import { getPartners, PARTNERS_UPDATED_EVENT, type Partner } from '@/services/partnerService';
+import { getPartners, initPartnersFromServer, PARTNERS_UPDATED_EVENT, type Partner } from '@/services/partnerService';
 import { setLastBillType } from '@/services/billTypeService';
 import { LoadingOverlay } from '@/components/Shared/LoadingOverlay';
 import { Button } from '@/components/ui/button';
@@ -22,8 +25,12 @@ function AppContent() {
   const [invoiceStarted, setInvoiceStarted] = useState<boolean>(false);
   const [historyInvoices, setHistoryInvoices] = useState<any[]>([]);
   const [partnerCount, setPartnerCount] = useState<number>(() => getPartners().length);
+  const [isBatchDialogOpen, setIsBatchDialogOpen] = useState<boolean>(false);
+
+  const batchQueue = useBatchQueue();
 
   useEffect(() => {
+    initPartnersFromServer().then((list) => setPartnerCount(list.length));
     const updateCount = () => setPartnerCount(getPartners().length);
     window.addEventListener(PARTNERS_UPDATED_EVENT, updateCount);
     return () => window.removeEventListener(PARTNERS_UPDATED_EVENT, updateCount);
@@ -35,19 +42,26 @@ function AppContent() {
     setMetadata,
     lineItems,
     setLineItems,
+    invoiceGrandTotal,
+    activePartner,
+    savePartnerRule,
     sourceImageUrl,
     sourceImageUrls,
     activeImageIndex,
     setActiveImageIndex,
+    promptNotes,
+    setPromptNotes,
     uiStatus,
     saveStatus,
     errorMessage,
     handleFileUpload,
+    handleReExtract,
     loadHistoryItem,
     createNewInvoice,
     clearWorkspace,
     exportToExcel,
     setUiStatus,
+    validateAllPrices,
   } = useWorkspace();
 
   // Load real history records from SQLite database
@@ -72,6 +86,8 @@ function AppContent() {
       // Always show landing page when clicking sidebar "New Invoice"
       setInvoiceStarted(false);
       createNewInvoice();
+    } else if (view === 'dashboard') {
+      refreshHistory();
     }
     setCurrentView(view);
   };
@@ -167,6 +183,39 @@ function AppContent() {
         </div>
       )}
 
+      {/* Batch Invoice Upload Queue Dialog (continues running even when closed) */}
+      <BatchUploadDialog
+        open={isBatchDialogOpen}
+        onOpenChange={setIsBatchDialogOpen}
+        jobs={batchQueue.jobs}
+        stats={batchQueue.stats}
+        onEnqueueFiles={batchQueue.enqueueFiles}
+        onRetryJob={batchQueue.retryJob}
+        onRemoveJob={batchQueue.removeJob}
+        onClearFinished={batchQueue.clearFinished}
+        onOpenInvoice={handleSelectInvoice}
+      />
+
+      {/* Non-blocking Floating Batch Progress Pill when dialog is closed */}
+      {!isBatchDialogOpen && batchQueue.stats.isRunning && (
+        <button
+          type="button"
+          onClick={() => setIsBatchDialogOpen(true)}
+          className="fixed bottom-5 right-5 z-40 flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-card border border-primary/30 shadow-xl hover:border-primary/60 transition-all cursor-pointer animate-in slide-in-from-bottom-2"
+        >
+          <Loader2 className="h-4 w-4 animate-spin text-primary" />
+          <div className="flex flex-col text-left">
+            <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
+              <Layers className="h-3.5 w-3.5 text-primary" />
+              Batch Extracting: {batchQueue.stats.done + batchQueue.stats.error} / {batchQueue.stats.total}
+            </span>
+            <span className="text-[10px] text-muted-foreground">
+              Click to view progress or open finished invoices
+            </span>
+          </div>
+        </button>
+      )}
+
       {/* 1. Incircle Left Navigation Sidebar */}
       <IncircleSidebar
         currentView={currentView}
@@ -194,6 +243,8 @@ function AppContent() {
               onRefreshHistory={refreshHistory}
               historyInvoices={historyInvoices}
               onUploadClick={() => fileInputRef.current?.click()}
+              onBatchUploadClick={() => setIsBatchDialogOpen(true)}
+              batchRunningCount={batchQueue.stats.queued + batchQueue.stats.extracting}
               searchQuery={searchQuery}
             />
           ) : currentView === 'partners' ? (
@@ -201,6 +252,7 @@ function AppContent() {
             <PartnersPage
               onSelectPartnerForStudio={(partner: Partner) => {
                 createNewInvoice();
+                setInvoiceStarted(false);
                 if (partner.type === 'supplier') {
                   setLastBillType('OrderBills');
                   setMetadata(prev => ({ ...prev, billType: 'OrderBills', suppId: partner.code }));
@@ -209,6 +261,9 @@ function AppContent() {
                   setMetadata(prev => ({ ...prev, billType: 'SalesBills', custId: partner.code }));
                 } else {
                   setMetadata(prev => ({ ...prev, orderAgentId: partner.code, salesAgentId: partner.code }));
+                }
+                if (partner.aiPromptNotes) {
+                  setPromptNotes(partner.aiPromptNotes);
                 }
                 setCurrentView('new-invoice');
               }}
@@ -223,10 +278,12 @@ function AppContent() {
               {!invoiceStarted ? (
                 <NewInvoiceLanding 
                   onCreateNew={() => setInvoiceStarted(true)} 
-                  onUpload={(files) => {
-                    handleFileUpload(files);
+                  onUpload={(files, notes) => {
+                    handleFileUpload(files, notes);
                     setInvoiceStarted(true);
-                  }} 
+                  }}
+                  initialPromptNotes={promptNotes}
+                  activePartnerName={activePartner?.name}
                 />
               ) : (
                 <>
@@ -250,12 +307,19 @@ function AppContent() {
                       lineItems={lineItems}
                       setLineItems={setLineItems}
                       uiStatus={uiStatus}
+                      invoiceGrandTotal={invoiceGrandTotal}
+                      activePartner={activePartner}
+                      onSavePartnerRule={savePartnerRule}
                       sourceImageUrl={sourceImageUrl}
                       sourceImageUrls={sourceImageUrls}
                       activeImageIndex={activeImageIndex}
                       onSelectImageIndex={setActiveImageIndex}
                       onFileUpload={(files) => handleFileUpload(files)}
                       onExportClick={exportToExcel}
+                      promptNotes={promptNotes}
+                      onReExtract={handleReExtract}
+                      canReExtract={Boolean(historyId && (sourceImageUrls.length > 0 || sourceImageUrl))}
+                      onRevalidateMaster={validateAllPrices}
                     />
                   </div>
                 </>

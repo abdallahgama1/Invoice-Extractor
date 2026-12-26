@@ -6,10 +6,13 @@ import { fileURLToPath } from 'url';
 import apiRoutes from './routes/api.js';
 import historyRoutes from './routes/history.js';
 import productsRoutes from './routes/products.js';
+import partnersRoutes from './routes/partners.js';
 import { initDB } from './database/db.js';
+import { seedPartnersIfEmpty } from './services/partnerStoreService.js';
 
-// Initialize DB
+// Initialize DB & seed default ERP partners
 initDB();
+seedPartnersIfEmpty();
 
 const app = express();
 const PORT = process.env.PORT || 11440;
@@ -25,6 +28,7 @@ app.use('/storage', express.static(path.join(__dirname, 'storage')));
 app.use('/api', apiRoutes);
 app.use('/api/history', historyRoutes);
 app.use('/api/products', productsRoutes);
+app.use('/api/partners', partnersRoutes);
 
 // Serve Frontend Build
 const frontendDistPath = path.join(__dirname, '../Frontend/dist');

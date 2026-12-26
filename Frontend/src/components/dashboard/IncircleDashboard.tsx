@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Calendar,
   Trash2,
@@ -9,8 +9,9 @@ import {
   Building2,
   FileEdit,
   Sparkles,
+  Layers,
 } from 'lucide-react';
-import { getPartners } from '@/services/partnerService';
+import { getPartners, PARTNERS_UPDATED_EVENT } from '@/services/partnerService';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
@@ -43,6 +44,8 @@ interface IncircleDashboardProps {
   onRefreshHistory?: () => void;
   historyInvoices: InvoiceRecord[];
   onUploadClick?: () => void;
+  onBatchUploadClick?: () => void;
+  batchRunningCount?: number;
   searchQuery?: string;
 }
 
@@ -52,17 +55,26 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = ({
   onBulkDeleteInvoices,
   historyInvoices = [],
   onUploadClick,
+  onBatchUploadClick,
+  batchRunningCount = 0,
   searchQuery = '',
 }) => {
   const [filterType, setFilterType] = useState<'ALL' | 'OrderBills' | 'SalesBills'>('ALL');
   const [selectedInvoiceIds, setSelectedInvoiceIds] = useState<Set<number>>(new Set());
+  const [partnerVersion, setPartnerVersion] = useState(0);
+
+  useEffect(() => {
+    const onUpdated = () => setPartnerVersion(v => v + 1);
+    window.addEventListener(PARTNERS_UPDATED_EVENT, onUpdated);
+    return () => window.removeEventListener(PARTNERS_UPDATED_EVENT, onUpdated);
+  }, []);
 
   // Partner lookup map for resolving type+code -> company name
   const partnerMap = useMemo(() => {
     const map = new Map<string, string>();
     getPartners().forEach(p => map.set(`${p.type}-${p.code}`, p.name));
     return map;
-  }, []);
+  }, [partnerVersion]);
 
   // 1. Calculate Real Dynamic Statistics from history
   const totalInvoices = historyInvoices.length;
@@ -156,6 +168,22 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = ({
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Delete {selectedInvoiceIds.size}</span>
+            </Button>
+          )}
+          {onBatchUploadClick && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onBatchUploadClick}
+              className="gap-1.5 rounded-xl font-semibold text-xs shadow-xs border-primary/30 text-primary bg-primary/5 hover:bg-primary/10"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Batch Upload</span>
+              {batchRunningCount > 0 && (
+                <Badge variant="default" className="px-1.5 py-0 text-[10px] font-mono">
+                  {batchRunningCount}
+                </Badge>
+              )}
             </Button>
           )}
         </div>

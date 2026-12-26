@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import * as api from '../services/api';
 import { getSelectedAiModel } from '../services/aiModelService';
 import { normalizeArabicNumerals, normalizeLocalBarcode } from '../lib/utils';
@@ -9,6 +9,11 @@ import {
   type BillType 
 } from '../services/billTypeService';
 import { getDefaults, isDefaultAgentId } from '../services/defaultsService';
+import {
+  getPartnerByCode,
+  updatePartnerPromptNotes,
+  PARTNERS_UPDATED_EVENT,
+} from '../services/partnerService';
 
 export const INVOICE_HISTORY_UPDATED_EVENT = 'invoice_history_updated';
 
@@ -23,6 +28,14 @@ export interface LineItem {
   costPrice?: number;
   difference?: number;
   masterFound?: boolean;
+  masterSuggestions?: api.MasterSuggestion[];
+}
+
+export interface ActivePartnerInfo {
+  code: string;
+  name: string;
+  type: 'supplier' | 'customer';
+  aiPromptNotes?: string;
 }
 
 export interface Metadata {
@@ -54,6 +67,90 @@ const SAMPLE_ITEMS: LineItem[] = [
   { barcode: '6225008765432', product_name: 'Cold-Pressed Extra Virgin Olive Oil 750ml', quantity: 8, price: 18.00 },
 ];
 
+const buildValidationPayload = (items: LineItem[]) => {
+  const itemsToValidate = items
+    .filter(item => item.barcode?.trim() || item.product_name?.trim())
+    .map(item => ({
+      barcode: item.barcode?.trim() || '',
+      product_name: item.product_name?.trim() || '',
+    }));
+  const barcodes = itemsToValidate.map(item => item.barcode).filter(Boolean);
+  return { barcodes, itemsToValidate };
+};
+
+const suggestionsEqual = (
+  a?: api.MasterSuggestion[],
+  b?: api.MasterSuggestion[]
+): boolean => {
+  if (!a && !b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].barcode !== b[i].barcode || a[i].reason !== b[i].reason) return false;
+  }
+  return true;
+};
+
+const applyValidationToItems = (
+  items: LineItem[],
+  validationResult: any
+): { items: LineItem[]; changed: boolean } => {
+  const suggestionsMap: Record<string, api.MasterSuggestion[]> =
+    validationResult?.__suggestions || {};
+  let changed = false;
+
+  const next = items.map(item => {
+    const code = item.barcode?.trim() || '';
+    const name = item.product_name?.trim() || '';
+    const masterData = code ? validationResult?.[code] : null;
+
+    if (masterData) {
+      const cost =
+        masterData.cost_price !== undefined && masterData.cost_price !== null
+          ? Number(masterData.cost_price)
+          : undefined;
+      const diff = cost !== undefined ? item.price - cost : undefined;
+      if (
+        item.masterFound !== true ||
+        item.costPrice !== cost ||
+        (item.masterSuggestions && item.masterSuggestions.length > 0)
+      ) {
+        changed = true;
+        return {
+          ...item,
+          masterFound: true,
+          costPrice: cost,
+          difference: diff,
+          masterSuggestions: undefined,
+        };
+      }
+      return item;
+    }
+
+    const suggKey = code || (name ? `__name__:${name}` : '');
+    const rawSugg = suggKey ? suggestionsMap[suggKey] : undefined;
+    const nextSuggestions =
+      Array.isArray(rawSugg) && rawSugg.length > 0 ? rawSugg : undefined;
+
+    if (
+      item.masterFound !== false ||
+      item.costPrice !== undefined ||
+      !suggestionsEqual(item.masterSuggestions, nextSuggestions)
+    ) {
+      changed = true;
+      return {
+        ...item,
+        masterFound: false,
+        costPrice: undefined,
+        difference: undefined,
+        masterSuggestions: nextSuggestions,
+      };
+    }
+    return item;
+  });
+
+  return { items: changed ? next : items, changed };
+};
+
 export const useWorkspace = () => {
   const [historyId, setHistoryId] = useState<number | null>(null);
   const [metadata, setMetadata] = useState<Metadata>(() => {
@@ -70,15 +167,64 @@ export const useWorkspace = () => {
     };
   });
   const [lineItems, setLineItems] = useState<LineItem[]>([]);
+  const [invoiceGrandTotal, setInvoiceGrandTotal] = useState<number | null>(null);
   const [sourceImageUrl, setSourceImageUrl] = useState<string | null>(null);
   const [sourceImageUrls, setSourceImageUrls] = useState<string[]>([]);
   const [activeImageIndex, setActiveImageIndex] = useState<number>(0);
+  const [promptNotes, setPromptNotes] = useState<string>('');
   const [uiStatus, setUiStatus] = useState<UiStatus>('idle');
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [partnerVersion, setPartnerVersion] = useState<number>(0);
 
   // Track if metadata was just loaded from history to avoid unnecessary initial sync
   const isLoadedRef = useRef<boolean>(false);
+  const promptNotesRef = useRef<string>(promptNotes);
+  const lastAutoFilledRuleRef = useRef<string>('');
+
+  useEffect(() => {
+    promptNotesRef.current = promptNotes;
+  }, [promptNotes]);
+
+  useEffect(() => {
+    const handlePartnersUpdated = () => setPartnerVersion(v => v + 1);
+    window.addEventListener(PARTNERS_UPDATED_EVENT, handlePartnersUpdated);
+    return () => window.removeEventListener(PARTNERS_UPDATED_EVENT, handlePartnersUpdated);
+  }, []);
+
+  const activePartner = useMemo<ActivePartnerInfo | null>(() => {
+    const type: 'supplier' | 'customer' =
+      metadata.billType === 'SalesBills' ? 'customer' : 'supplier';
+    const code = metadata.billType === 'SalesBills' ? metadata.custId : metadata.suppId;
+    if (!code) return null;
+    const found = getPartnerByCode(code, type);
+    if (!found) return null;
+    return {
+      code: found.code,
+      name: found.name,
+      type,
+      aiPromptNotes: found.aiPromptNotes,
+    };
+  }, [metadata.billType, metadata.suppId, metadata.custId, partnerVersion]);
+
+  // Auto-fill AI Prompt Notes from selected partner's saved rule when notes are empty
+  useEffect(() => {
+    if (!activePartner?.aiPromptNotes) return;
+    const current = promptNotesRef.current.trim();
+    if (!current || current === lastAutoFilledRuleRef.current) {
+      setPromptNotes(activePartner.aiPromptNotes);
+      lastAutoFilledRuleRef.current = activePartner.aiPromptNotes.trim();
+    }
+  }, [activePartner?.code, activePartner?.type, activePartner?.aiPromptNotes]);
+
+  const savePartnerRule = useCallback(
+    (notes: string) => {
+      if (!activePartner) return;
+      updatePartnerPromptNotes(activePartner.code, activePartner.type, notes);
+      lastAutoFilledRuleRef.current = notes.trim();
+    },
+    [activePartner]
+  );
 
   // Automatically remember and persist last selected invoice bill type
   useEffect(() => {
@@ -96,10 +242,51 @@ export const useWorkspace = () => {
     return () => window.removeEventListener(BILL_TYPE_CHANGED_EVENT, handleExternalBillType as EventListener);
   }, [metadata.billType]);
 
-  // Auto-sync / auto-initiate invoice in database when user edits metadata or line items
+  // Compute signatures of persisted fields ONLY (excludes UI-only masterFound, costPrice, difference, masterSuggestions)
+  const metadataSignature = useMemo(
+    () =>
+      JSON.stringify([
+        metadata.billType,
+        metadata.suppId,
+        metadata.custId,
+        metadata.orderAgentId,
+        metadata.salesAgentId,
+        metadata.purInvOriginal,
+        metadata.fDateSupp,
+        metadata.fDate,
+      ]),
+    [
+      metadata.billType,
+      metadata.suppId,
+      metadata.custId,
+      metadata.orderAgentId,
+      metadata.salesAgentId,
+      metadata.purInvOriginal,
+      metadata.fDateSupp,
+      metadata.fDate,
+    ]
+  );
+
+  const persistedItemsSignature = useMemo(
+    () =>
+      JSON.stringify(
+        lineItems.map(item => [
+          item.barcode,
+          item.product_name,
+          item.quantity,
+          item.price,
+        ])
+      ),
+    [lineItems]
+  );
+
+  const lastSyncedMetadataSigRef = useRef<string>(metadataSignature);
+
+  // Auto-sync / auto-initiate invoice in database when user edits persisted metadata or line items
   useEffect(() => {
     if (isLoadedRef.current) {
       isLoadedRef.current = false;
+      lastSyncedMetadataSigRef.current = metadataSignature;
       return;
     }
 
@@ -123,7 +310,7 @@ export const useWorkspace = () => {
       try {
         const partnerId = metadata.billType === 'SalesBills' ? metadata.custId : metadata.suppId;
         const agentId = metadata.billType === 'SalesBills' ? metadata.salesAgentId : metadata.orderAgentId;
-        const formattedItems = lineItems.map(item => ({
+        const formattedItems = lineItemsRef.current.map(item => ({
           barcode: item.barcode,
           parcodunit: item.barcode,
           product_name: item.product_name,
@@ -145,6 +332,7 @@ export const useWorkspace = () => {
           });
 
           isLoadedRef.current = true;
+          lastSyncedMetadataSigRef.current = metadataSignature;
           setHistoryId(created.id);
           setSaveStatus('saved');
 
@@ -153,6 +341,7 @@ export const useWorkspace = () => {
           }));
         } else {
           // Update existing invoice
+          const metadataChanged = metadataSignature !== lastSyncedMetadataSigRef.current;
           await api.updateHistoryItem(historyId, {
             bill_type: metadata.billType,
             partner_id: partnerId ? Number(partnerId) : null,
@@ -163,11 +352,15 @@ export const useWorkspace = () => {
             line_items: formattedItems,
           });
 
+          lastSyncedMetadataSigRef.current = metadataSignature;
           setSaveStatus('saved');
 
-          window.dispatchEvent(new CustomEvent(INVOICE_HISTORY_UPDATED_EVENT, {
-            detail: { id: historyId, bill_type: metadata.billType }
-          }));
+          // Only trigger a full Dashboard history list refetch when header metadata changed
+          if (metadataChanged) {
+            window.dispatchEvent(new CustomEvent(INVOICE_HISTORY_UPDATED_EVENT, {
+              detail: { id: historyId, bill_type: metadata.billType }
+            }));
+          }
         }
       } catch (err) {
         console.error('Failed to auto-sync invoice changes:', err);
@@ -176,28 +369,20 @@ export const useWorkspace = () => {
     }, 1000);
 
     return () => clearTimeout(timer);
-  }, [
-    historyId,
-    metadata.billType,
-    metadata.suppId,
-    metadata.custId,
-    metadata.orderAgentId,
-    metadata.salesAgentId,
-    metadata.purInvOriginal,
-    metadata.fDateSupp,
-    metadata.fDate,
-    lineItems,
-  ]);
+  }, [historyId, metadataSignature, persistedItemsSignature]);
 
   // Reset workspace to clean "Create New Invoice" view without touching the database
   const createNewInvoice = () => {
     const defaults = getDefaults();
     isLoadedRef.current = true;
+    lastAutoFilledRuleRef.current = '';
     setHistoryId(null);
     setLineItems([]);
+    setInvoiceGrandTotal(null);
     setSourceImageUrl(null);
     setSourceImageUrls([]);
     setActiveImageIndex(0);
+    setPromptNotes('');
     setMetadata({
       billType: getLastBillType(),
       fDate: new Date().toISOString().split('T')[0],
@@ -213,9 +398,14 @@ export const useWorkspace = () => {
     setErrorMessage(null);
   };
 
-  const handleFileUpload = async (files: File | File[]) => {
+  const handleFileUpload = async (files: File | File[], customNotes?: string) => {
     const fileList = Array.isArray(files) ? files : [files];
     if (fileList.length === 0) return;
+
+    const notesToSend = customNotes !== undefined ? customNotes : promptNotes;
+    if (customNotes !== undefined) {
+      setPromptNotes(customNotes);
+    }
 
     try {
       setUiStatus('extracting');
@@ -229,11 +419,9 @@ export const useWorkspace = () => {
 
       const model = getSelectedAiModel();
       const currentPartnerId = metadata.billType === 'SalesBills' ? metadata.custId : metadata.suppId;
-      const data = await api.extractInvoice(fileList, model, metadata.billType, currentPartnerId, historyId);
+      const data = await api.extractInvoice(fileList, model, metadata.billType, currentPartnerId, historyId, notesToSend);
 
       const newHistoryId = data.historyId || data.id || null;
-      isLoadedRef.current = true;
-      setHistoryId(newHistoryId);
 
       // Extract items from Gemini response (supports both formats)
       const rawItems = data.items || data.lineItems || [];
@@ -245,38 +433,42 @@ export const useWorkspace = () => {
         price: Number(normalizeArabicNumerals(item.price || 0)) || 0,
       }));
 
-      // Fetch Master Prices for newly extracted barcodes
+      // Fetch Master Prices & Fuzzy Suggestions for newly extracted barcodes
       try {
-        const barcodesToValidate = formattedItems.map(item => item.barcode).filter(Boolean);
-        const validationResult = barcodesToValidate.length > 0 ? await api.validateProducts(barcodesToValidate) : {};
-        formattedItems = formattedItems.map(item => {
-          const code = item.barcode?.trim();
-          const masterData = code ? validationResult[code] : null;
-          if (masterData && masterData.cost_price !== undefined) {
-            const cost = masterData.cost_price;
-            return {
-              ...item,
-              masterFound: true,
-              costPrice: cost,
-              difference: item.price - cost,
-            };
-          }
-          return {
-            ...item,
-            masterFound: false,
-            costPrice: undefined,
-            difference: undefined,
-          };
-        });
+        const { barcodes, itemsToValidate } = buildValidationPayload(formattedItems);
+        const validationResult =
+          itemsToValidate.length > 0
+            ? await api.validateProducts(barcodes, itemsToValidate)
+            : {};
+        formattedItems = applyValidationToItems(formattedItems, validationResult).items;
       } catch (err) {
         console.warn('Failed to validate prices against master data', err);
       }
 
-      setLineItems(formattedItems);
+      const extractedGrandTotal =
+        data.invoiceGrandTotal !== null &&
+        data.invoiceGrandTotal !== undefined &&
+        !isNaN(Number(data.invoiceGrandTotal))
+          ? Number(data.invoiceGrandTotal)
+          : null;
 
-      // Populate metadata if returned by model
+      // Batch all hydrated state updates synchronously after awaits so auto-save skips this hydration render
+      isLoadedRef.current = true;
+      setHistoryId(newHistoryId);
+      setInvoiceGrandTotal(extractedGrandTotal);
+      setLineItems(formattedItems);
+      if (typeof data.promptNotes === 'string' && data.promptNotes.trim() && !notesToSend.trim()) {
+        setPromptNotes(data.promptNotes);
+        lastAutoFilledRuleRef.current = data.promptNotes.trim();
+      }
+
+      const detectedCode = data.partnerId ? String(data.partnerId) : '';
+
+      // Populate metadata if returned by model or auto-detected locally from header
       setMetadata(prev => ({
         ...prev,
+        suppId: prev.billType === 'OrderBills' ? (prev.suppId || detectedCode) : prev.suppId,
+        custId: prev.billType === 'SalesBills' ? (prev.custId || detectedCode) : prev.custId,
         purInvOriginal: data.invoiceNumber || prev.purInvOriginal,
         fDateSupp: data.invoiceDate || prev.fDateSupp,
         invoiceNumber: data.invoiceNumber || prev.invoiceNumber,
@@ -303,12 +495,41 @@ export const useWorkspace = () => {
 
       const data = await api.fetchHistoryDetail(id);
 
-      setHistoryId(data.id);
       const itemBillType = (data.bill_type === 'SalesBills' ? 'SalesBills' : 'OrderBills') as 'OrderBills' | 'SalesBills';
       setLastBillType(itemBillType);
       const partnerStr = data.partner_id !== null && data.partner_id !== undefined ? String(data.partner_id) : '';
       const agentStr = data.agent_id !== null && data.agent_id !== undefined ? String(data.agent_id) : '';
 
+      const rawItems = data.items || data.lineItems || data.line_items || [];
+      let loadedItems: LineItem[] = rawItems.map((item: any, idx: number) => ({
+        id: item.id || `item-${idx}`,
+        barcode: normalizeLocalBarcode(normalizeArabicNumerals(item.barcode || item.parcodunit || '')),
+        product_name: item.product_name || '',
+        quantity: Number(normalizeArabicNumerals(item.quantity)) || 1,
+        price: Number(normalizeArabicNumerals(item.price)) || 0,
+      }));
+
+      try {
+        const { barcodes, itemsToValidate } = buildValidationPayload(loadedItems);
+        const validationResult =
+          itemsToValidate.length > 0
+            ? await api.validateProducts(barcodes, itemsToValidate)
+            : {};
+        loadedItems = applyValidationToItems(loadedItems, validationResult).items;
+      } catch (err) {
+        console.warn('Failed to validate history items against master data', err);
+      }
+
+      const savedGrandTotal =
+        data.invoice_grand_total !== null &&
+        data.invoice_grand_total !== undefined &&
+        !isNaN(Number(data.invoice_grand_total))
+          ? Number(data.invoice_grand_total)
+          : null;
+
+      // Batch all hydrated state updates synchronously after awaits so auto-save skips this hydration render
+      isLoadedRef.current = true;
+      setHistoryId(data.id);
       if (data.metadata) {
         setMetadata(prev => ({
           ...prev,
@@ -328,43 +549,10 @@ export const useWorkspace = () => {
           fDateSupp: data.invoice_date || prev.fDateSupp,
         }));
       }
-
-      const rawItems = data.items || data.lineItems || data.line_items || [];
-      let loadedItems: LineItem[] = rawItems.map((item: any, idx: number) => ({
-        id: item.id || `item-${idx}`,
-        barcode: normalizeLocalBarcode(normalizeArabicNumerals(item.barcode || item.parcodunit || '')),
-        product_name: item.product_name || '',
-        quantity: Number(normalizeArabicNumerals(item.quantity)) || 1,
-        price: Number(normalizeArabicNumerals(item.price)) || 0,
-      }));
-
-      try {
-        const barcodesToValidate = loadedItems.map(item => item.barcode).filter(Boolean);
-        const validationResult = barcodesToValidate.length > 0 ? await api.validateProducts(barcodesToValidate) : {};
-        loadedItems = loadedItems.map(item => {
-          const code = item.barcode?.trim();
-          const masterData = code ? validationResult[code] : null;
-          if (masterData && masterData.cost_price !== undefined) {
-            const cost = masterData.cost_price;
-            return {
-              ...item,
-              masterFound: true,
-              costPrice: cost,
-              difference: item.price - cost,
-            };
-          }
-          return {
-            ...item,
-            masterFound: false,
-            costPrice: undefined,
-            difference: undefined,
-          };
-        });
-      } catch (err) {
-        console.warn('Failed to validate history items against master data', err);
-      }
-
+      setInvoiceGrandTotal(savedGrandTotal);
       setLineItems(loadedItems);
+      setPromptNotes(data.prompt_notes || '');
+      lastAutoFilledRuleRef.current = '';
 
       if (data.image_paths && Array.isArray(data.image_paths) && data.image_paths.length > 0) {
         const fullUrls = data.image_paths.map((p: string) => `http://localhost:11440/${p}`);
@@ -431,10 +619,14 @@ export const useWorkspace = () => {
 
   const clearWorkspace = () => {
     const defaults = getDefaults();
+    isLoadedRef.current = true;
+    lastAutoFilledRuleRef.current = '';
     setLineItems([]);
+    setInvoiceGrandTotal(null);
     setSourceImageUrl(null);
     setSourceImageUrls([]);
     setActiveImageIndex(0);
+    setPromptNotes('');
     setHistoryId(null);
     setErrorMessage(null);
     const currentType = getLastBillType();
@@ -510,46 +702,113 @@ export const useWorkspace = () => {
     }
   };
 
-  const validateAllPrices = async () => {
-    try {
-      const barcodesToValidate = lineItems.map(item => item.barcode).filter(Boolean);
-      const validationResult = barcodesToValidate.length > 0 ? await api.validateProducts(barcodesToValidate) : {};
-      setLineItems(prev => {
-        let changed = false;
-        const next = prev.map(item => {
-          const code = item.barcode?.trim();
-          const masterData = code ? validationResult[code] : null;
-          const isFound = Boolean(masterData && masterData.cost_price !== undefined);
-          const cost = isFound ? masterData.cost_price : undefined;
-          const diff = isFound && cost !== undefined ? item.price - cost : undefined;
+  // Track latest lineItems in a ref so external events (e.g. master upload) always validate current rows
+  const lineItemsRef = useRef<LineItem[]>(lineItems);
+  useEffect(() => {
+    lineItemsRef.current = lineItems;
+  }, [lineItems]);
 
-          if (item.masterFound !== isFound || item.costPrice !== cost) {
-            changed = true;
-            return {
-              ...item,
-              masterFound: isFound,
-              costPrice: cost,
-              difference: diff,
-            };
-          }
-          return item;
-        });
-        return changed ? next : prev;
+  const validateAllPrices = useCallback(async () => {
+    try {
+      const currentItems = lineItemsRef.current;
+      const { barcodes, itemsToValidate } = buildValidationPayload(currentItems);
+      const validationResult =
+        itemsToValidate.length > 0
+          ? await api.validateProducts(barcodes, itemsToValidate)
+          : {};
+      setLineItems(prev => {
+        const { items, changed } = applyValidationToItems(prev, validationResult);
+        return changed ? items : prev;
       });
     } catch (err) {
       console.warn('Manual validation failed', err);
     }
-  };
+  }, []);
 
-  // Auto-validate barcodes live whenever barcodes are edited or rows are added
-  const barcodeSignature = lineItems.map(item => item.barcode?.trim() || '').join('|');
+  // Re-validate immediately whenever the user uploads an updated Master Inventory sheet
+  useEffect(() => {
+    const handleMasterUpdated = () => {
+      if (lineItemsRef.current.length > 0) {
+        validateAllPrices();
+      }
+    };
+    window.addEventListener(api.MASTER_PRODUCTS_UPDATED_EVENT, handleMasterUpdated);
+    return () => window.removeEventListener(api.MASTER_PRODUCTS_UPDATED_EVENT, handleMasterUpdated);
+  }, [validateAllPrices]);
+
+  // Auto-validate barcodes live whenever barcodes are edited or rows with missing barcodes change
+  const validationSignature = lineItems
+    .map(item => `${item.barcode?.trim() || ''}::${item.barcode?.trim() ? '' : (item.product_name?.trim() || '')}`)
+    .join('|');
   useEffect(() => {
     if (lineItems.length === 0) return;
     const timer = setTimeout(() => {
       validateAllPrices();
     }, 350);
     return () => clearTimeout(timer);
-  }, [barcodeSignature]);
+  }, [validationSignature, validateAllPrices]);
+
+  const handleReExtract = async (customNotes?: string) => {
+    if (!historyId) return;
+
+    const notesToSend = customNotes !== undefined ? customNotes : promptNotes;
+    setPromptNotes(notesToSend);
+
+    try {
+      setUiStatus('extracting');
+      setErrorMessage(null);
+
+      const model = getSelectedAiModel();
+      const data = await api.reExtractInvoice(historyId, model, notesToSend);
+
+      const rawItems = data.items || data.lineItems || [];
+      let formattedItems: LineItem[] = rawItems.map((item: any, idx: number) => ({
+        id: item.id || `item-${Date.now()}-${idx}`,
+        barcode: normalizeLocalBarcode(normalizeArabicNumerals(item.barcode || item.parcodunit || '')),
+        product_name: String(item.product_name || item.name || ''),
+        quantity: Number(normalizeArabicNumerals(item.quantity || item.qty || 1)) || 1,
+        price: Number(normalizeArabicNumerals(item.price || 0)) || 0,
+      }));
+
+      try {
+        const { barcodes, itemsToValidate } = buildValidationPayload(formattedItems);
+        const validationResult =
+          itemsToValidate.length > 0
+            ? await api.validateProducts(barcodes, itemsToValidate)
+            : {};
+        formattedItems = applyValidationToItems(formattedItems, validationResult).items;
+      } catch (err) {
+        console.warn('Failed to validate prices against master data after re-extract', err);
+      }
+
+      const extractedGrandTotal =
+        data.invoiceGrandTotal !== null &&
+        data.invoiceGrandTotal !== undefined &&
+        !isNaN(Number(data.invoiceGrandTotal))
+          ? Number(data.invoiceGrandTotal)
+          : null;
+
+      isLoadedRef.current = true;
+      setInvoiceGrandTotal(extractedGrandTotal);
+      setLineItems(formattedItems);
+
+      setMetadata(prev => ({
+        ...prev,
+        purInvOriginal: data.invoiceNumber || prev.purInvOriginal,
+        fDateSupp: data.invoiceDate || prev.fDateSupp,
+        invoiceNumber: data.invoiceNumber || prev.invoiceNumber,
+        invoiceDate: data.invoiceDate || prev.invoiceDate,
+      }));
+
+      setSaveStatus('saved');
+      window.dispatchEvent(new CustomEvent(INVOICE_HISTORY_UPDATED_EVENT));
+      setUiStatus('idle');
+    } catch (err: any) {
+      console.error(err);
+      setErrorMessage(err.response?.data?.error || err.message || 'Failed to re-extract invoice');
+      setUiStatus('error');
+    }
+  };
 
   return {
     historyId,
@@ -557,14 +816,20 @@ export const useWorkspace = () => {
     setMetadata,
     lineItems,
     setLineItems,
+    invoiceGrandTotal,
+    activePartner,
+    savePartnerRule,
     sourceImageUrl: sourceImageUrls[activeImageIndex] || sourceImageUrl,
     sourceImageUrls,
     activeImageIndex,
     setActiveImageIndex,
+    promptNotes,
+    setPromptNotes,
     uiStatus,
     saveStatus,
     errorMessage,
     handleFileUpload,
+    handleReExtract,
     loadHistoryItem,
     loadDemoData,
     createNewInvoice,

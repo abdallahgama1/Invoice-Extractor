@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Settings2, Building2, Layers, Calendar, Store, Hash, Trash2, UserCheck, Check, Loader2 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/select';
 import { PartnerCombobox } from '@/components/workspace/PartnerCombobox';
 import type { Metadata } from '@/hooks/useWorkspace';
-import { getPartners } from '@/services/partnerService';
+import { getPartners, PARTNERS_UPDATED_EVENT } from '@/services/partnerService';
 
 interface ControlPanelProps {
   metadata: Metadata;
@@ -38,6 +38,13 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
 }) => {
   const disabled = uiStatus !== 'idle';
   const isOrderBill = metadata.billType === 'OrderBills';
+  const [, setPartnerTick] = useState(0);
+
+  useEffect(() => {
+    const onUpdated = () => setPartnerTick(t => t + 1);
+    window.addEventListener(PARTNERS_UPDATED_EVENT, onUpdated);
+    return () => window.removeEventListener(PARTNERS_UPDATED_EVENT, onUpdated);
+  }, []);
 
   const partnerCode = isOrderBill ? metadata.suppId : metadata.custId;
   const expectedType = isOrderBill ? 'supplier' : 'customer';

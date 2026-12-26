@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Settings, RotateCcw, Save, Check, UserCheck, Store, Layers, UploadCloud } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Settings, RotateCcw, Save, Check, UserCheck, Store, Layers, UploadCloud, Loader2, TrendingUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -20,10 +20,19 @@ import {
   resetDefaults,
   type InvoiceDefaults,
 } from '@/services/defaultsService';
+import { uploadMasterFile, getMasterProductStats } from '@/services/api';
 
 export const DefaultsPage: React.FC = () => {
   const [defaults, setDefaults] = useState<InvoiceDefaults>(() => getDefaults());
   const [saved, setSaved] = useState(false);
+  const [masterCount, setMasterCount] = useState<number | null>(null);
+  const [uploadingMaster, setUploadingMaster] = useState(false);
+
+  useEffect(() => {
+    getMasterProductStats()
+      .then((res) => setMasterCount(res?.count ?? null))
+      .catch(() => {});
+  }, []);
 
   const handleSave = () => {
     saveDefaults(defaults);
@@ -146,32 +155,69 @@ export const DefaultsPage: React.FC = () => {
         </div>
       </Card>
 
-      {/* Default Store ID */}
-      <Card className="p-5 rounded-2xl border-border space-y-4">
-        <div className="flex items-center gap-2.5">
-          <div className="h-8 w-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-            <Store className="h-4 w-4" />
+      {/* Default Store ID & Price Variance Alert Threshold */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <Card className="p-5 rounded-2xl border-border space-y-4">
+          <div className="flex items-center gap-2.5">
+            <div className="h-8 w-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+              <Store className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-foreground">Default Store</h3>
+              <p className="text-[11px] text-muted-foreground">Store ID used for ERP Excel generation</p>
+            </div>
           </div>
-          <div>
-            <h3 className="text-sm font-bold text-foreground">Default Store</h3>
-            <p className="text-[11px] text-muted-foreground">Store ID used for ERP Excel generation</p>
-          </div>
-        </div>
 
-        <div className="space-y-1.5">
-          <Label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1">
-            Store ID
-            <span className="text-[9px] font-mono text-muted-foreground/60 font-normal">F_Store_ID</span>
-          </Label>
-          <Input
-            type="text"
-            value={defaults.storeId}
-            onChange={(e) => setDefaults(prev => ({ ...prev, storeId: e.target.value }))}
-            placeholder="e.g. 1"
-            className="h-10 font-medium rounded-xl text-xs"
-          />
-        </div>
-      </Card>
+          <div className="space-y-1.5">
+            <Label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1">
+              Store ID
+              <span className="text-[9px] font-mono text-muted-foreground/60 font-normal">F_Store_ID</span>
+            </Label>
+            <Input
+              type="text"
+              value={defaults.storeId}
+              onChange={(e) => setDefaults(prev => ({ ...prev, storeId: e.target.value }))}
+              placeholder="e.g. 1"
+              className="h-10 font-medium rounded-xl text-xs"
+            />
+          </div>
+        </Card>
+
+        <Card className="p-5 rounded-2xl border-border space-y-4">
+          <div className="flex items-center gap-2.5">
+            <div className="h-8 w-8 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+              <TrendingUp className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-foreground">Price Variance Alert</h3>
+              <p className="text-[11px] text-muted-foreground">Highlight invoice prices differing from Master Cost</p>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1">
+              Alert Threshold (%)
+              <span className="text-[9px] font-mono text-muted-foreground/60 font-normal">±% vs Cost</span>
+            </Label>
+            <Input
+              type="number"
+              min="0"
+              max="100"
+              step="1"
+              value={defaults.priceVarianceThresholdPct ?? 5}
+              onChange={(e) => {
+                const n = Number(e.target.value);
+                setDefaults(prev => ({
+                  ...prev,
+                  priceVarianceThresholdPct: isNaN(n) ? 5 : Math.max(0, Math.min(100, n)),
+                }));
+              }}
+              placeholder="5"
+              className="h-10 font-mono font-semibold rounded-xl text-xs"
+            />
+          </div>
+        </Card>
+      </div>
 
       {/* Current Defaults Summary */}
       <Card className="p-4 rounded-2xl bg-muted/40 border-border">
@@ -193,6 +239,10 @@ export const DefaultsPage: React.FC = () => {
             <Store className="h-3 w-3 text-primary" />
             Store: {defaults.storeId || '—'}
           </Badge>
+          <Badge variant="outline" className="text-[11px] py-1 px-2.5 gap-1.5 font-medium">
+            <TrendingUp className="h-3 w-3 text-amber-500" />
+            Price Alert: ±{defaults.priceVarianceThresholdPct ?? 5}%
+          </Badge>
         </div>
       </Card>
       {/* Master Inventory Upload */}
@@ -203,33 +253,48 @@ export const DefaultsPage: React.FC = () => {
               <UploadCloud className="h-4 w-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-foreground">Inventory Master Data</h3>
-              <p className="text-[11px] text-muted-foreground">Upload product_master.xlsx to update cost prices for validation</p>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-bold text-foreground">Inventory Master Data</h3>
+                {masterCount !== null && (
+                  <Badge variant="secondary" className="text-[10px] font-mono">
+                    {masterCount.toLocaleString()} products
+                  </Badge>
+                )}
+              </div>
+              <p className="text-[11px] text-muted-foreground">Upload product_master.xlsx or .xls to update cost prices &amp; validation</p>
             </div>
           </div>
           <div>
             <Button
               variant="outline"
               size="sm"
+              disabled={uploadingMaster}
               onClick={() => document.getElementById('master-upload')?.click()}
               className="gap-1.5 h-8 text-xs rounded-xl"
             >
-              Upload Excel
+              {uploadingMaster && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {uploadingMaster ? 'Uploading...' : 'Upload Excel'}
             </Button>
             <input 
               id="master-upload"
               type="file"
-              accept=".xlsx, .xls"
+              accept=".xlsx, .xls, .csv"
               className="hidden"
               onChange={async (e) => {
                 if (e.target.files && e.target.files.length > 0) {
+                  setUploadingMaster(true);
                   try {
-                    const { uploadMasterFile } = await import('@/services/api');
-                    await uploadMasterFile(e.target.files[0]);
-                    alert('Master inventory updated successfully!');
-                  } catch (err) {
-                    alert('Failed to upload master file.');
+                    const result = await uploadMasterFile(e.target.files[0]);
+                    if (result?.count !== undefined) {
+                      setMasterCount(result.count);
+                    }
+                    alert(`Master inventory updated successfully! (${(result?.count ?? 0).toLocaleString()} products loaded)`);
+                  } catch (err: any) {
+                    const msg = err?.response?.data?.error || err?.message || 'Failed to upload master file.';
+                    alert(`Failed to upload master file: ${msg}`);
                     console.error(err);
+                  } finally {
+                    setUploadingMaster(false);
                   }
                   e.target.value = '';
                 }

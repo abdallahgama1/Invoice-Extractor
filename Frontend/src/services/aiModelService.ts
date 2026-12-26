@@ -17,11 +17,11 @@ export const AI_MODELS: AiModelOption[] = [
     isDefault: true,
   },
   {
-    id: 'gemini-3.5-flash-lite',
-    name: 'Gemini 3.5 Flash-Lite',
-    badge: 'Fast & Stable',
-    badgeColor: 'bg-blue-50 text-[#1d94fc] border-blue-100',
-    description: 'Proven high-speed Google OCR model with active free tier',
+    id: 'gemini-4-helium',
+    name: 'Gemini 4 Helium',
+    badge: 'New • Gen-4',
+    badgeColor: 'bg-cyan-50 text-cyan-700 border-cyan-200',
+    description: 'Google’s fast next-gen Gemini 4 multimodal model with active free tier',
   },
   {
     id: 'gemini-flash-latest',
@@ -38,11 +38,18 @@ export const AI_MODELS: AiModelOption[] = [
     description: 'Google’s next-generation Gemini 4 multimodal reasoning model',
   },
   {
-    id: 'dots-studio/dots-3-note-preview:free',
-    name: 'OpenRouter (Dots-3 Note Vision)',
+    id: 'gemma-4-26b-a4b-it',
+    name: 'Gemma 4 26B Multimodal',
+    badge: 'Gemma 4',
+    badgeColor: 'bg-indigo-50 text-indigo-600 border-indigo-200',
+    description: 'Google’s open multimodal Gemma 4 model on AI Studio',
+  },
+  {
+    id: 'nvidia/nemotron-3.5-super-vl:free',
+    name: 'OpenRouter (Nemotron 3.5 Vision)',
     badge: 'Free Vision',
     badgeColor: 'bg-teal-50 text-teal-700 border-teal-200',
-    description: '100% free multimodal OCR vision model (Images, PDFs & Sheets)',
+    description: '100% free OpenRouter multimodal vision model (Images, PDFs & Sheets)',
   },
   {
     id: 'glm-5.3-flash',
@@ -70,10 +77,10 @@ export const getSelectedAiModel = (): string => {
         localStorage.setItem(MODEL_STORAGE_KEY, 'glm-5.3-flash');
         return 'glm-5.3-flash';
       }
-      // Migrate legacy OpenRouter selections
+      // Migrate legacy OpenRouter selections (including retired dots-3)
       if (trimmed.includes('/') || trimmed.startsWith('openrouter')) {
-        localStorage.setItem(MODEL_STORAGE_KEY, 'dots-studio/dots-3-note-preview:free');
-        return 'dots-studio/dots-3-note-preview:free';
+        localStorage.setItem(MODEL_STORAGE_KEY, 'nvidia/nemotron-3.5-super-vl:free');
+        return 'nvidia/nemotron-3.5-super-vl:free';
       }
       // Migrate legacy Google Gemini selections
       if (trimmed.startsWith('gemini-')) {

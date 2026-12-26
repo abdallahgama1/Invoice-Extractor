@@ -1,41 +1,55 @@
 import express from 'express';
 import multer from 'multer';
-import ExcelJS from 'exceljs';
+import * as XLSX from 'xlsx';
 import db from '../database/db.js';
-import { normalizeArabicNumerals, normalizeLocalBarcode } from '../services/aiService.js';
+import {
+  normalizeArabicNumerals,
+  reloadMasterIndex,
+  getMasterCount,
+  findExactOrCanonical,
+  findFuzzySuggestions,
+  searchMasterProducts,
+} from '../services/masterSearchService.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage() });
 
-// In-memory cache for ultra-fast validation
-let productCache = new Map();
+// GET /api/products/stats
+router.get('/stats', (req, res) => {
+  try {
+    const row = db.prepare('SELECT COUNT(*) as count FROM products_master').get();
+    res.json({ count: row?.count ?? getMasterCount() });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to load product master stats' });
+  }
+});
 
-// Helper to rebuild cache from DB
-const reloadCache = () => {
-  productCache.clear();
-  const rows = db.prepare('SELECT * FROM products_master').all();
-  rows.forEach(row => {
-    const code = String(row.barcode).trim();
-    productCache.set(code, row);
-    productCache.set(code.toUpperCase(), row);
-  });
-  console.log(`Cache reloaded with ${rows.length} products.`);
-};
-
-// Initialize cache on startup
-setTimeout(reloadCache, 1000); // slight delay to ensure DB init
+// GET /api/products/search?q=...&limit=25
+router.get('/search', (req, res) => {
+  try {
+    const q = String(req.query?.q || '').trim();
+    const limit = Number(req.query?.limit) || 25;
+    if (!q) return res.json([]);
+    res.json(searchMasterProducts(q, limit));
+  } catch (error) {
+    console.error('Error searching master products:', error);
+    res.status(500).json({ error: 'Failed to search master catalog' });
+  }
+});
 
 // POST /api/products/upload
-// Accepts an Excel file to replace the products_master table
+// Accepts an Excel (.xlsx / .xls) or CSV file to replace the products_master table
 router.post('/upload', upload.single('file'), async (req, res) => {
   if (!req.file) {
     return res.status(400).json({ error: 'No file uploaded' });
   }
 
   try {
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(req.file.buffer);
-    const worksheet = workbook.worksheets[0];
+    // SheetJS supports both .xlsx and legacy .xls cleanly and preserves exact 13-digit numbers with raw: true
+    const workbook = XLSX.read(req.file.buffer, { type: 'buffer' });
+    const firstSheetName = workbook.SheetNames[0];
+    const worksheet = workbook.Sheets[firstSheetName];
+    const sheetRows = XLSX.utils.sheet_to_json(worksheet, { header: 1, raw: true, defval: '' });
 
     // Begin transaction
     const transaction = db.transaction((rows) => {
@@ -43,7 +57,7 @@ router.post('/upload', upload.single('file'), async (req, res) => {
       db.prepare('DELETE FROM products_master').run();
       
       const insert = db.prepare(`
-        INSERT INTO products_master (
+        INSERT OR REPLACE INTO products_master (
           barcode, item_name, category, sub_category, packing_unit, cost_price, selling_price
         ) VALUES (?, ?, ?, ?, ?, ?, ?)
       `);
@@ -62,72 +76,96 @@ router.post('/upload', upload.single('file'), async (req, res) => {
     });
 
     const parsedRows = [];
-    worksheet.eachRow((row, rowNumber) => {
-      if (rowNumber === 1) return; // Skip headers
-      
-      const costPrice = row.getCell(1).value;
-      const sellingPrice = row.getCell(2).value;
-      const packingUnit = row.getCell(3).value;
-      const subCategory = row.getCell(4).value;
-      const category = row.getCell(5).value;
-      const itemName = row.getCell(6).value;
-      const barcode = row.getCell(7).value;
+    for (let i = 1; i < sheetRows.length; i++) {
+      const row = sheetRows[i];
+      if (!Array.isArray(row) || row.length === 0) continue;
 
-      if (barcode) {
-        parsedRows.push({
-          barcode: String(barcode).trim(),
-          itemName: itemName ? String(itemName) : '',
-          category: category ? String(category) : '',
-          subCategory: subCategory ? String(subCategory) : '',
-          packingUnit: packingUnit ? String(packingUnit) : '',
-          costPrice: Number(costPrice) || 0,
-          sellingPrice: Number(sellingPrice) || 0
-        });
+      const costPrice = row[0];
+      const sellingPrice = row[1];
+      const packingUnit = row[2];
+      const subCategory = row[3];
+      const category = row[4];
+      const itemName = row[5];
+      const rawBarcode = row[6];
+
+      if (rawBarcode !== null && rawBarcode !== undefined && String(rawBarcode).trim() !== '') {
+        // Handle numeric barcodes without scientific notation
+        const barcodeStr = typeof rawBarcode === 'number'
+          ? Math.trunc(rawBarcode).toString()
+          : normalizeArabicNumerals(String(rawBarcode));
+
+        if (barcodeStr) {
+          parsedRows.push({
+            barcode: barcodeStr,
+            itemName: itemName ? String(itemName).trim() : '',
+            category: category ? String(category).trim() : '',
+            subCategory: subCategory ? String(subCategory).trim() : '',
+            packingUnit: packingUnit ? String(packingUnit).trim() : '',
+            costPrice: Number(normalizeArabicNumerals(costPrice)) || 0,
+            sellingPrice: Number(normalizeArabicNumerals(sellingPrice)) || 0
+          });
+        }
       }
-    });
+    }
+
+    if (parsedRows.length === 0) {
+      return res.status(400).json({ error: 'No valid product rows found in the uploaded file.' });
+    }
 
     transaction(parsedRows);
-    reloadCache();
+    const totalCount = reloadMasterIndex();
 
-    res.json({ success: true, count: parsedRows.length });
+    res.json({ success: true, count: totalCount });
   } catch (error) {
     console.error('Error uploading product master:', error);
-    res.status(500).json({ error: 'Failed to process Excel file' });
+    res.status(500).json({ error: error.message || 'Failed to process Excel file' });
   }
 });
 
 // POST /api/products/validate
-// Expects { barcodes: ["123", "456"] }
+// Supports { barcodes: ["123", ...] } and optional { items: [{ barcode, product_name }] }
+// Returns { [barcode]: masterRow | null, __suggestions: { [barcode]: MasterSuggestion[] } }
 router.post('/validate', (req, res) => {
-  const { barcodes } = req.body;
-  if (!Array.isArray(barcodes)) {
-    return res.status(400).json({ error: 'barcodes array is required' });
+  const { barcodes, items } = req.body || {};
+
+  const queryItems = Array.isArray(items) && items.length > 0
+    ? items
+    : Array.isArray(barcodes)
+      ? barcodes.map(bc => ({ barcode: bc, product_name: '' }))
+      : null;
+
+  if (!queryItems) {
+    return res.status(400).json({ error: 'barcodes or items array is required' });
   }
 
-  // Return mapped data for each barcode, or null if not found
   const result = {};
-  barcodes.forEach(bc => {
-    const raw = String(bc).trim();
-    const normalized = normalizeArabicNumerals(raw);
-    const inverted = normalizeLocalBarcode(normalized);
+  const suggestions = {};
 
-    const found = 
-      productCache.get(raw) || 
-      productCache.get(normalized) || 
-      productCache.get(normalized.toUpperCase()) || 
-      productCache.get(inverted) || 
-      productCache.get(inverted.toUpperCase()) || 
-      null;
+  for (const entry of queryItems) {
+    const raw = String(entry?.barcode ?? '').trim();
+    const productName = String(entry?.product_name ?? '').trim();
 
-    result[raw] = found;
-    if (normalized !== raw) {
-      result[normalized] = found;
+    if (!raw && !productName) continue;
+
+    const resolved = raw ? findExactOrCanonical(raw) : null;
+    if (resolved) {
+      result[raw] = resolved.match;
+      if (resolved.barcode !== raw) {
+        result[resolved.barcode] = resolved.match;
+      }
+    } else {
+      if (raw) result[raw] = null;
+      const key = raw || `__name__:${productName}`;
+      if (!suggestions[key]) {
+        const fuzzy = findFuzzySuggestions(raw, productName, 3);
+        if (fuzzy.length > 0) {
+          suggestions[key] = fuzzy;
+        }
+      }
     }
-    if (inverted !== raw) {
-      result[inverted] = found;
-    }
-  });
+  }
 
+  result.__suggestions = suggestions;
   res.json(result);
 });
 

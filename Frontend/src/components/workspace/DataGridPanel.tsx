@@ -1,43 +1,342 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import type { LineItem } from '@/hooks/useWorkspace';
-import { Plus, Trash2, DollarSign, Package, Layers, FileSpreadsheet, FileImage, UploadCloud, AlertTriangle } from 'lucide-react';
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+} from '@/components/ui/dropdown-menu';
+import type { LineItem, ActivePartnerInfo } from '@/hooks/useWorkspace';
+import type { MasterSuggestion, MasterSearchResult } from '@/services/api';
+import { getDefaults, DEFAULTS_UPDATED_EVENT } from '@/services/defaultsService';
+import {
+  Plus,
+  Trash2,
+  DollarSign,
+  Package,
+  Layers,
+  FileSpreadsheet,
+  FileImage,
+  UploadCloud,
+  AlertTriangle,
+  RefreshCw,
+  Sparkles,
+  MessageSquareText,
+  Wand2,
+  CheckCircle2,
+  Search,
+  Filter,
+  TrendingUp,
+  X,
+} from 'lucide-react';
 import { ImagePanel } from '@/components/workspace/ImagePanel';
+import { MasterSearchDialog } from '@/components/workspace/MasterSearchDialog';
 import { normalizeArabicNumerals, normalizeLocalBarcode } from '@/lib/utils';
+
+const getPriceVariancePct = (item: LineItem): number | null => {
+  if (item.masterFound !== true) return null;
+  const cost = Number(item.costPrice);
+  const price = Number(item.price);
+  if (!cost || cost <= 0 || !price || price <= 0) return null;
+  return ((price - cost) / cost) * 100;
+};
+
+interface LineItemRowProps {
+  item: LineItem;
+  index: number;
+  isSelected: boolean;
+  disabled: boolean;
+  priceVarianceThresholdPct: number;
+  onSelectRow: (index: number, checked: boolean) => void;
+  onCellChange: (index: number, field: keyof LineItem, value: string) => void;
+  onDeleteRow: (index: number) => void;
+  onApplySuggestion: (index: number, suggestion: MasterSuggestion) => void;
+  onOpenMasterSearch: (index: number, item: LineItem) => void;
+}
+
+const LineItemRow = React.memo<LineItemRowProps>(({
+  item,
+  index,
+  isSelected,
+  disabled,
+  priceVarianceThresholdPct,
+  onSelectRow,
+  onCellChange,
+  onDeleteRow,
+  onApplySuggestion,
+  onOpenMasterSearch,
+}) => {
+  const lineTotal = (Number(item.quantity) || 0) * (Number(item.price) || 0);
+  const isNotFound = item.masterFound === false;
+  const suggestions = item.masterSuggestions;
+  const hasSuggestions = isNotFound && Array.isArray(suggestions) && suggestions.length > 0;
+
+  const pctDiff = getPriceVariancePct(item);
+  const minThreshold = priceVarianceThresholdPct <= 0 ? 0.01 : priceVarianceThresholdPct;
+  const hasPriceAlert = pctDiff !== null && Math.abs(pctDiff) >= minThreshold;
+  const isPriceIncrease = hasPriceAlert && (pctDiff as number) > 0;
+  const isSevereIncrease = hasPriceAlert && (pctDiff as number) >= 15;
+  const costVal = Number(item.costPrice) || 0;
+  const priceDiffVal = (Number(item.price) || 0) - costVal;
+
+  return (
+    <TableRow
+      className={`transition-colors group ${
+        isNotFound
+          ? 'bg-rose-500/10 hover:bg-rose-500/15'
+          : isSelected
+          ? 'bg-primary/5'
+          : 'hover:bg-muted/40'
+      }`}
+    >
+      <TableCell className="p-2.5 text-center">
+        <input
+          type="checkbox"
+          checked={isSelected}
+          onChange={(e) => onSelectRow(index, e.target.checked)}
+          className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary accent-primary cursor-pointer translate-y-[2px]"
+        />
+      </TableCell>
+      <TableCell className={`p-2.5 text-center text-xs font-mono ${isNotFound ? 'text-rose-600 dark:text-rose-400 font-bold' : 'text-muted-foreground'}`}>
+        {String(index + 1).padStart(2, '0')}
+      </TableCell>
+
+      <TableCell className="p-2">
+        <div className="flex items-center gap-1.5">
+          <Input
+            value={item.barcode}
+            onChange={(e) => onCellChange(index, 'barcode', e.target.value)}
+            disabled={disabled}
+            placeholder="Barcode..."
+            className={`h-8 bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring transition-all text-xs font-mono font-medium placeholder:text-muted-foreground/40 rounded-lg shadow-none ${
+              isNotFound ? 'text-rose-600 dark:text-rose-400 font-bold' : 'text-primary'
+            }`}
+          />
+          {isNotFound && (
+            <span
+              title="Barcode not found in Master Product Sheet"
+              className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/25"
+            >
+              <AlertTriangle className="h-2.5 w-2.5" />
+              Missing
+            </span>
+          )}
+          {hasSuggestions ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  title="Suggested close matches in Master Product Sheet"
+                  className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35 hover:bg-amber-500/25 transition-colors cursor-pointer"
+                >
+                  <Wand2 className="h-2.5 w-2.5" />
+                  Fix?
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-80">
+                <DropdownMenuLabel className="flex items-center gap-1.5 text-[11px] text-primary">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Did you mean? (Click to apply)
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                {suggestions!.map((sugg) => (
+                  <DropdownMenuItem
+                    key={sugg.barcode}
+                    onClick={() => onApplySuggestion(index, sugg)}
+                    className="flex flex-col items-start gap-1 py-2 px-2.5"
+                  >
+                    <div className="flex items-center justify-between w-full gap-2">
+                      <span className="font-mono font-bold text-xs text-primary">
+                        {sugg.barcode}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                          {sugg.reason}
+                        </span>
+                        {sugg.cost_price > 0 && (
+                          <span className="font-mono text-[10px] text-muted-foreground">
+                            ${Number(sugg.cost_price).toFixed(2)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <span
+                      dir="auto"
+                      className="text-[11px] text-muted-foreground line-clamp-1 w-full text-left"
+                    >
+                      {sugg.item_name || 'Unnamed item'}
+                    </span>
+                  </DropdownMenuItem>
+                ))}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={() => onOpenMasterSearch(index, item)}
+                  className="flex items-center gap-2 py-2 px-2.5 text-primary font-semibold"
+                >
+                  <Search className="h-3.5 w-3.5" />
+                  <span>Search all Master Products...</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : isNotFound ? (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => onOpenMasterSearch(index, item)}
+              title="Search full Master Product Catalog"
+              className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-primary/10 text-primary border border-primary/25 hover:bg-primary/20 transition-colors cursor-pointer"
+            >
+              <Search className="h-2.5 w-2.5" />
+              Search
+            </button>
+          ) : null}
+        </div>
+      </TableCell>
+
+      <TableCell className="p-2">
+        <Input
+          value={item.product_name}
+          onChange={(e) => onCellChange(index, 'product_name', e.target.value)}
+          disabled={disabled}
+          placeholder="Item description..."
+          className={`h-8 bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring transition-all text-xs font-medium placeholder:text-muted-foreground/40 rounded-lg shadow-none ${
+            isNotFound ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'
+          }`}
+        />
+      </TableCell>
+
+      <TableCell className="p-2">
+        <Input
+          type="number"
+          min="1"
+          value={item.quantity}
+          onChange={(e) => onCellChange(index, 'quantity', e.target.value)}
+          disabled={disabled}
+          className={`h-8 text-right bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring transition-all text-xs font-semibold rounded-lg shadow-none ${
+            isNotFound ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'
+          }`}
+        />
+      </TableCell>
+
+      <TableCell className="p-2">
+        <div className="flex items-center justify-end gap-1.5">
+          {hasPriceAlert && (
+            <span
+              title={`Master Cost: $${costVal.toFixed(2)} • Invoice: $${Number(item.price).toFixed(2)} (${priceDiffVal > 0 ? '+' : ''}$${priceDiffVal.toFixed(2)} / ${(pctDiff as number) > 0 ? '+' : ''}${(pctDiff as number).toFixed(1)}%)`}
+              className={`shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold border ${
+                isSevereIncrease
+                  ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30'
+                  : isPriceIncrease
+                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35'
+                  : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30'
+              }`}
+            >
+              {isPriceIncrease ? '▲' : '▼'} {isPriceIncrease ? '+' : ''}
+              {Math.round(pctDiff as number)}%
+            </span>
+          )}
+          <Input
+            type="number"
+            step="0.01"
+            min="0"
+            value={item.price}
+            onChange={(e) => onCellChange(index, 'price', e.target.value)}
+            disabled={disabled}
+            className={`h-8 w-24 text-right bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring transition-all text-xs font-semibold rounded-lg shadow-none ${
+              isNotFound ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'
+            }`}
+          />
+        </div>
+      </TableCell>
+
+      <TableCell className={`p-2 text-right pr-4 font-mono text-xs font-bold align-middle ${isNotFound ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'}`}>
+        ${lineTotal.toFixed(2)}
+      </TableCell>
+
+      <TableCell className="p-2 text-center">
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => onDeleteRow(index)}
+          disabled={disabled}
+          title="Delete line item"
+          className="opacity-0 group-hover:opacity-100 transition-opacity h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </Button>
+      </TableCell>
+    </TableRow>
+  );
+});
+LineItemRow.displayName = 'LineItemRow';
 
 interface DataGridPanelProps {
   lineItems: LineItem[];
   setLineItems: React.Dispatch<React.SetStateAction<LineItem[]>>;
   uiStatus: string;
+  invoiceGrandTotal?: number | null;
+  activePartner?: ActivePartnerInfo | null;
+  onSavePartnerRule?: (notes: string) => void;
   sourceImageUrl?: string | null;
   sourceImageUrls?: string[];
   activeImageIndex?: number;
   onSelectImageIndex?: (index: number) => void;
   onFileUpload?: (files: File | File[]) => void;
   onExportClick?: () => void;
+  promptNotes?: string;
+  onReExtract?: (notes: string) => void;
+  canReExtract?: boolean;
+  onRevalidateMaster?: () => void;
 }
 
 export const DataGridPanel: React.FC<DataGridPanelProps> = ({ 
   lineItems, 
   setLineItems, 
   uiStatus, 
+  invoiceGrandTotal = null,
+  activePartner = null,
+  onSavePartnerRule,
   sourceImageUrl, 
   sourceImageUrls = [], 
   activeImageIndex = 0, 
   onSelectImageIndex,
   onFileUpload,
   onExportClick,
+  promptNotes = '',
+  onReExtract,
+  canReExtract = false,
+  onRevalidateMaster,
 }) => {
   const disabled = uiStatus !== 'idle';
 
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
+  const [gridFilter, setGridFilter] = useState<'all' | 'missing' | 'price-alerts'>('all');
+  const [priceVarianceThresholdPct, setPriceVarianceThresholdPct] = useState<number>(
+    () => getDefaults().priceVarianceThresholdPct ?? 5
+  );
+  const [masterSearchTarget, setMasterSearchTarget] = useState<{
+    index: number;
+    initialQuery: string;
+    rowLabel: string;
+  } | null>(null);
 
-  const handleCellChange = (index: number, field: keyof LineItem, value: string) => {
+  useEffect(() => {
+    const handleDefaultsUpdated = () => {
+      setPriceVarianceThresholdPct(getDefaults().priceVarianceThresholdPct ?? 5);
+    };
+    window.addEventListener(DEFAULTS_UPDATED_EVENT, handleDefaultsUpdated);
+    return () => window.removeEventListener(DEFAULTS_UPDATED_EVENT, handleDefaultsUpdated);
+  }, []);
+
+  const handleCellChange = useCallback((index: number, field: keyof LineItem, value: string) => {
     setLineItems(prev => {
       const newItems = [...prev];
       const item = { ...newItems[index] };
@@ -55,9 +354,44 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
       newItems[index] = item;
       return newItems;
     });
-  };
+  }, [setLineItems]);
 
-  const handleAddRow = () => {
+  const handleApplySuggestion = useCallback((index: number, suggestion: MasterSuggestion) => {
+    setLineItems(prev => {
+      const newItems = [...prev];
+      const current = newItems[index];
+      if (!current) return prev;
+      const cost = Number(suggestion.cost_price);
+      newItems[index] = {
+        ...current,
+        barcode: suggestion.barcode,
+        masterFound: true,
+        costPrice: isNaN(cost) ? undefined : cost,
+        difference: isNaN(cost) ? undefined : current.price - cost,
+        masterSuggestions: undefined,
+      };
+      return newItems;
+    });
+  }, [setLineItems]);
+
+  const handleOpenMasterSearch = useCallback((index: number, item: LineItem) => {
+    const initialQuery = (item.product_name || item.barcode || '').trim();
+    const rowLabel = `Row #${index + 1}${item.barcode ? ` (${item.barcode})` : ''}`;
+    setMasterSearchTarget({ index, initialQuery, rowLabel });
+  }, []);
+
+  const handleSelectMasterProduct = useCallback((product: MasterSearchResult) => {
+    if (!masterSearchTarget) return;
+    handleApplySuggestion(masterSearchTarget.index, {
+      barcode: product.barcode,
+      item_name: product.item_name,
+      cost_price: product.cost_price,
+      reason: 'Manual search',
+    });
+    setMasterSearchTarget(null);
+  }, [masterSearchTarget, handleApplySuggestion]);
+
+  const handleAddRow = useCallback(() => {
     const newItem: LineItem = {
       id: `manual-${Date.now()}`,
       barcode: '',
@@ -66,33 +400,25 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
       price: 0,
     };
     setLineItems(prev => [...prev, newItem]);
-  };
+  }, [setLineItems]);
 
-  const handleDeleteRow = (index: number) => {
+  const handleDeleteRow = useCallback((index: number) => {
     setLineItems(prev => prev.filter((_, idx) => idx !== index));
     setSelectedIndices(prev => {
       const newSet = new Set(prev);
       newSet.delete(index);
       return newSet;
     });
-  };
+  }, [setLineItems]);
 
-  const handleSelectAll = (checked: boolean) => {
-    if (checked) {
-      setSelectedIndices(new Set(lineItems.map((_, i) => i)));
-    } else {
-      setSelectedIndices(new Set());
-    }
-  };
-
-  const handleSelectRow = (index: number, checked: boolean) => {
+  const handleSelectRow = useCallback((index: number, checked: boolean) => {
     setSelectedIndices(prev => {
       const newSet = new Set(prev);
       if (checked) newSet.add(index);
       else newSet.delete(index);
       return newSet;
     });
-  };
+  }, []);
 
   const handleDeleteSelected = () => {
     if (selectedIndices.size === 0) return;
@@ -106,14 +432,35 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
   };
 
   const [showDocModal, setShowDocModal] = useState<boolean>(false);
+  const [showReExtractModal, setShowReExtractModal] = useState<boolean>(false);
+  const [draftNotes, setDraftNotes] = useState<string>(promptNotes);
+  const [saveAsPartnerRule, setSaveAsPartnerRule] = useState<boolean>(false);
+
+  const openReExtractModal = () => {
+    setDraftNotes(promptNotes || '');
+    setSaveAsPartnerRule(false);
+    setShowReExtractModal(true);
+  };
+
+  const handleConfirmReExtract = () => {
+    setShowReExtractModal(false);
+    const trimmed = draftNotes.trim();
+    if (saveAsPartnerRule && activePartner && onSavePartnerRule) {
+      onSavePartnerRule(trimmed);
+    }
+    if (onReExtract) {
+      onReExtract(trimmed);
+    }
+  };
 
   const images = sourceImageUrls && sourceImageUrls.length > 0 
     ? sourceImageUrls 
     : (sourceImageUrl ? [sourceImageUrl] : []);
   const hasImages = images.length > 0;
 
-  // Calculate totals & missing master items
-  const { totalQuantity, totalAmount, notFoundCount } = useMemo(() => {
+  // Calculate totals, missing master items, and supplier price alerts
+  const { totalQuantity, totalAmount, notFoundCount, priceAlertCount } = useMemo(() => {
+    const minThreshold = priceVarianceThresholdPct <= 0 ? 0.01 : priceVarianceThresholdPct;
     return lineItems.reduce(
       (acc, item) => {
         const qty = Number(item.quantity) || 0;
@@ -122,12 +469,49 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
         acc.totalAmount += qty * price;
         if (item.masterFound === false) {
           acc.notFoundCount += 1;
+        } else {
+          const pct = getPriceVariancePct(item);
+          if (pct !== null && Math.abs(pct) >= minThreshold) {
+            acc.priceAlertCount += 1;
+          }
         }
         return acc;
       },
-      { totalQuantity: 0, totalAmount: 0, notFoundCount: 0 }
+      { totalQuantity: 0, totalAmount: 0, notFoundCount: 0, priceAlertCount: 0 }
     );
-  }, [lineItems]);
+  }, [lineItems, priceVarianceThresholdPct]);
+
+  // Auto-reset active filter when its matching rows drop to 0
+  useEffect(() => {
+    if (gridFilter === 'missing' && notFoundCount === 0) {
+      setGridFilter('all');
+    } else if (gridFilter === 'price-alerts' && priceAlertCount === 0) {
+      setGridFilter('all');
+    }
+  }, [gridFilter, notFoundCount, priceAlertCount]);
+
+  // Preserve original array indices when filtered so edits/deletes/fixes always target the exact underlying row
+  const visibleRows = useMemo(() => {
+    const minThreshold = priceVarianceThresholdPct <= 0 ? 0.01 : priceVarianceThresholdPct;
+    return lineItems
+      .map((item, originalIndex) => ({ item, originalIndex }))
+      .filter(({ item }) => {
+        if (gridFilter === 'missing') return item.masterFound === false;
+        if (gridFilter === 'price-alerts') {
+          const pct = getPriceVariancePct(item);
+          return pct !== null && Math.abs(pct) >= minThreshold;
+        }
+        return true;
+      });
+  }, [lineItems, gridFilter, priceVarianceThresholdPct]);
+
+  const handleSelectAllVisible = (checked: boolean) => {
+    if (checked) {
+      setSelectedIndices(new Set(visibleRows.map(r => r.originalIndex)));
+    } else {
+      setSelectedIndices(new Set());
+    }
+  };
 
   return (
     <Card className="flex flex-col h-full bg-card border-border rounded-2xl overflow-hidden shadow-sm flex-1 min-h-[360px] transition-all">
@@ -172,6 +556,23 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
             </Button>
           )}
 
+          {canReExtract && onReExtract && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={openReExtractModal}
+              disabled={disabled}
+              className="gap-1.5 h-8 text-xs font-semibold rounded-xl text-primary border-primary/25 bg-primary/5 hover:bg-primary/10"
+              title="Re-extract this document with custom AI prompt notes"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>Re-extract</span>
+              {promptNotes.trim().length > 0 && (
+                <span className="h-1.5 w-1.5 rounded-full bg-primary" title="Custom notes attached" />
+              )}
+            </Button>
+          )}
+
           <Button
             variant="outline"
             size="sm"
@@ -196,22 +597,86 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
             </Button>
           )}
 
-          {notFoundCount > 0 && (
-            <Badge
-              variant="destructive"
-              className="text-xs font-bold px-2.5 py-1 gap-1.5 rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30 hover:bg-rose-500/20"
-              title="Items highlighted in red were not found in the Master Product Sheet"
+          {priceAlertCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setGridFilter(prev => prev === 'price-alerts' ? 'all' : 'price-alerts')}
+              title={`Click to ${gridFilter === 'price-alerts' ? 'show all rows' : `filter to ${priceAlertCount} items differing by ≥ ${priceVarianceThresholdPct}% from Master Cost`}`}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                gridFilter === 'price-alerts'
+                  ? 'bg-amber-500 text-white border-amber-600 shadow-xs'
+                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35 hover:bg-amber-500/25'
+              }`}
             >
-              <AlertTriangle className="h-3.5 w-3.5" />
-              <span>{notFoundCount} Not Found</span>
-            </Badge>
+              <TrendingUp className="h-3.5 w-3.5" />
+              <span>{priceAlertCount} Price {priceAlertCount === 1 ? 'Alert' : 'Alerts'}</span>
+              {gridFilter === 'price-alerts' && <X className="h-3 w-3 ml-0.5" />}
+            </button>
+          )}
+
+          {notFoundCount > 0 && (
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setGridFilter(prev => prev === 'missing' ? 'all' : 'missing')}
+                title={`Click to ${gridFilter === 'missing' ? 'show all rows' : 'filter to Missing items only'}`}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                  gridFilter === 'missing'
+                    ? 'bg-rose-600 text-white border-rose-700 shadow-xs'
+                    : 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30 hover:bg-rose-500/25'
+                }`}
+              >
+                {gridFilter === 'missing' ? (
+                  <Filter className="h-3.5 w-3.5" />
+                ) : (
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                )}
+                <span>{notFoundCount} Not Found</span>
+                {gridFilter === 'missing' && <X className="h-3 w-3 ml-0.5" />}
+              </button>
+              {onRevalidateMaster && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={onRevalidateMaster}
+                  disabled={disabled}
+                  title="Re-check all barcodes against Master Sheet"
+                  className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                </Button>
+              )}
+            </div>
           )}
 
           <Badge variant="secondary" className="text-xs font-mono font-bold px-3 py-1">
-            {lineItems.length} items
+            {gridFilter !== 'all' ? `${visibleRows.length} / ${lineItems.length}` : `${lineItems.length} items`}
           </Badge>
         </div>
       </div>
+
+      {/* Active Filter Banner */}
+      {gridFilter !== 'all' && (
+        <div className="px-6 py-2 bg-muted/40 border-b border-border flex items-center justify-between text-xs">
+          <div className="flex items-center gap-2 text-foreground font-medium">
+            <Filter className="h-3.5 w-3.5 text-primary" />
+            <span>
+              {gridFilter === 'missing'
+                ? `Filtering to ${visibleRows.length} Missing items not found in Master Catalog`
+                : `Filtering to ${visibleRows.length} items with ≥ ±${priceVarianceThresholdPct}% variance vs Master Cost`}
+            </span>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setGridFilter('all')}
+            className="h-6 px-2 text-xs font-semibold text-primary hover:bg-primary/10 rounded-lg gap-1"
+          >
+            <X className="h-3 w-3" />
+            Show All {lineItems.length} Rows
+          </Button>
+        </div>
+      )}
       
       {/* Table Container */}
       <div className="flex-1 overflow-auto bg-card">
@@ -221,17 +686,17 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
               <TableHead className="w-[40px] text-center p-0 align-middle">
                 <input
                   type="checkbox"
-                  checked={lineItems.length > 0 && selectedIndices.size === lineItems.length}
-                  onChange={(e) => handleSelectAll(e.target.checked)}
+                  checked={visibleRows.length > 0 && visibleRows.every(r => selectedIndices.has(r.originalIndex))}
+                  onChange={(e) => handleSelectAllVisible(e.target.checked)}
                   className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary accent-primary cursor-pointer translate-y-[2px]"
                   title="Select All"
                 />
               </TableHead>
               <TableHead className="w-[50px] text-center text-[11px] font-bold text-muted-foreground uppercase tracking-wider">#</TableHead>
-              <TableHead className="w-[220px] text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Barcode / SKU</TableHead>
+              <TableHead className="w-[285px] text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Barcode / SKU</TableHead>
               <TableHead className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Product Description</TableHead>
               <TableHead className="w-[90px] text-right text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Qty</TableHead>
-              <TableHead className="w-[110px] text-right text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Price ($)</TableHead>
+              <TableHead className="w-[155px] text-right text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Price ($)</TableHead>
               <TableHead className="w-[120px] text-right text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Total ($)</TableHead>
               <TableHead className="w-[48px]"></TableHead>
             </TableRow>
@@ -273,114 +738,21 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
                 </TableCell>
               </TableRow>
             ) : (
-              lineItems.map((item, index) => {
-                const lineTotal = (Number(item.quantity) || 0) * (Number(item.price) || 0);
-                const isNotFound = item.masterFound === false;
-
-                return (
-                  <TableRow
-                    key={item.id || index}
-                    className={`transition-colors group ${
-                      isNotFound
-                        ? 'bg-rose-500/10 hover:bg-rose-500/15'
-                        : selectedIndices.has(index)
-                        ? 'bg-primary/5'
-                        : 'hover:bg-muted/40'
-                    }`}
-                  >
-                    <TableCell className="p-2.5 text-center">
-                      <input
-                        type="checkbox"
-                        checked={selectedIndices.has(index)}
-                        onChange={(e) => handleSelectRow(index, e.target.checked)}
-                        className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary accent-primary cursor-pointer translate-y-[2px]"
-                      />
-                    </TableCell>
-                    <TableCell className={`p-2.5 text-center text-xs font-mono ${isNotFound ? 'text-rose-600 dark:text-rose-400 font-bold' : 'text-muted-foreground'}`}>
-                      {String(index + 1).padStart(2, '0')}
-                    </TableCell>
-
-                    <TableCell className="p-2">
-                      <div className="flex items-center gap-1.5">
-                        <Input 
-                          value={item.barcode} 
-                          onChange={(e) => handleCellChange(index, 'barcode', e.target.value)}
-                          disabled={disabled}
-                          placeholder="Barcode..."
-                          className={`h-8 bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring transition-all text-xs font-mono font-medium placeholder:text-muted-foreground/40 rounded-lg shadow-none ${
-                            isNotFound ? 'text-rose-600 dark:text-rose-400 font-bold' : 'text-primary'
-                          }`}
-                        />
-                        {isNotFound && (
-                          <span
-                            title="Barcode not found in Master Product Sheet"
-                            className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/25"
-                          >
-                            <AlertTriangle className="h-2.5 w-2.5" />
-                            Missing
-                          </span>
-                        )}
-                      </div>
-                    </TableCell>
-
-                    <TableCell className="p-2">
-                      <Input 
-                        value={item.product_name} 
-                        onChange={(e) => handleCellChange(index, 'product_name', e.target.value)}
-                        disabled={disabled}
-                        placeholder="Item description..."
-                        className={`h-8 bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring transition-all text-xs font-medium placeholder:text-muted-foreground/40 rounded-lg shadow-none ${
-                          isNotFound ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'
-                        }`}
-                      />
-                    </TableCell>
-
-                    <TableCell className="p-2">
-                      <Input 
-                        type="number"
-                        min="1"
-                        value={item.quantity} 
-                        onChange={(e) => handleCellChange(index, 'quantity', e.target.value)}
-                        disabled={disabled}
-                        className={`h-8 text-right bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring transition-all text-xs font-semibold rounded-lg shadow-none ${
-                          isNotFound ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'
-                        }`}
-                      />
-                    </TableCell>
-
-                    <TableCell className="p-2">
-                      <Input 
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={item.price} 
-                        onChange={(e) => handleCellChange(index, 'price', e.target.value)}
-                        disabled={disabled}
-                        className={`h-8 text-right bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring transition-all text-xs font-semibold rounded-lg shadow-none ${
-                          isNotFound ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'
-                        }`}
-                      />
-                    </TableCell>
-
-                    <TableCell className={`p-2 text-right pr-4 font-mono text-xs font-bold align-middle ${isNotFound ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'}`}>
-                      ${lineTotal.toFixed(2)}
-                    </TableCell>
-
-                    <TableCell className="p-2 text-center">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => handleDeleteRow(index)}
-                        disabled={disabled}
-                        title="Delete line item"
-                        className="opacity-0 group-hover:opacity-100 transition-opacity h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                );
-              })
+              visibleRows.map(({ item, originalIndex }) => (
+                <LineItemRow
+                  key={item.id || originalIndex}
+                  item={item}
+                  index={originalIndex}
+                  isSelected={selectedIndices.has(originalIndex)}
+                  disabled={disabled}
+                  priceVarianceThresholdPct={priceVarianceThresholdPct}
+                  onSelectRow={handleSelectRow}
+                  onCellChange={handleCellChange}
+                  onDeleteRow={handleDeleteRow}
+                  onApplySuggestion={handleApplySuggestion}
+                  onOpenMasterSearch={handleOpenMasterSearch}
+                />
+              ))
             )}
           </TableBody>
         </Table>
@@ -416,6 +788,33 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
               ${totalAmount.toFixed(2)}
             </span>
           </Badge>
+
+          {/* Grand Total Audit vs Printed Invoice Footer */}
+          {invoiceGrandTotal !== null && invoiceGrandTotal > 0 && (() => {
+            const diff = totalAmount - invoiceGrandTotal;
+            const isMatch = Math.abs(diff) <= 1.0;
+            return isMatch ? (
+              <Badge
+                variant="outline"
+                title={`Extracted line totals match the printed invoice total ($${invoiceGrandTotal.toFixed(2)})`}
+                className="px-2.5 py-1.5 text-[11px] font-bold gap-1.5 rounded-xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>Matches Invoice (${invoiceGrandTotal.toFixed(2)})</span>
+              </Badge>
+            ) : (
+              <Badge
+                variant="outline"
+                title={`Printed invoice footer total is $${invoiceGrandTotal.toFixed(2)} — difference of ${diff > 0 ? '+' : ''}$${diff.toFixed(2)} (check for missed rows, discounts, or tax)`}
+                className="px-2.5 py-1.5 text-[11px] font-bold gap-1.5 rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35"
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                <span>
+                  Invoice Total: ${invoiceGrandTotal.toFixed(2)} (Diff: {diff > 0 ? '+' : ''}${diff.toFixed(2)})
+                </span>
+              </Badge>
+            );
+          })()}
         </div>
       </div>
 
@@ -444,6 +843,89 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* Re-extract with AI Prompt Notes Dialog */}
+      <Dialog open={showReExtractModal} onOpenChange={setShowReExtractModal}>
+        <DialogContent className="max-w-lg p-0 overflow-hidden flex flex-col rounded-2xl border-border bg-card">
+          <div className="px-5 py-4 border-b border-border bg-muted/30 flex items-center gap-2.5">
+            <div className="h-8 w-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+              <MessageSquareText className="h-4 w-4" />
+            </div>
+            <div>
+              <DialogTitle className="text-sm font-bold text-foreground">
+                Re-extract with AI Prompt Notes
+              </DialogTitle>
+              <DialogDescription className="text-[11px] text-muted-foreground">
+                Add instructions to guide the AI on the already-uploaded file(s)
+              </DialogDescription>
+            </div>
+          </div>
+
+          <div className="p-5 space-y-3">
+            <textarea
+              value={draftNotes}
+              onChange={(e) => setDraftNotes(e.target.value)}
+              rows={4}
+              autoFocus
+              dir="auto"
+              placeholder="e.g. There are two barcode columns — use the 13-digit EAN barcode column, NOT the internal code column. Ignore bonus items with 0 total."
+              className="w-full rounded-xl border border-input bg-background px-3.5 py-2.5 text-xs text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-2 focus:ring-ring/40 resize-y min-h-[96px]"
+            />
+            {activePartner && onSavePartnerRule && (
+              <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-muted/40 border border-border/60 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={saveAsPartnerRule}
+                  onChange={(e) => setSaveAsPartnerRule(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary accent-primary cursor-pointer"
+                />
+                <span className="text-xs text-foreground">
+                  Save as default AI rule for{' '}
+                  <strong className="font-bold text-primary" dir="auto">
+                    {activePartner.name}
+                  </strong>{' '}
+                  <span className="text-muted-foreground font-mono">({activePartner.code})</span>
+                </span>
+              </label>
+            )}
+            <p className="text-[11px] text-muted-foreground leading-relaxed">
+              Your note is sent with highest priority alongside the saved source file(s) using your currently selected AI model.
+            </p>
+          </div>
+
+          <div className="px-5 py-3.5 border-t border-border bg-muted/20 flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowReExtractModal(false)}
+              className="h-8 text-xs rounded-xl"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleConfirmReExtract}
+              disabled={disabled}
+              className="h-8 text-xs font-semibold rounded-xl gap-1.5"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Re-extract with AI
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+      {/* Full Master Product Catalog Search Picker */}
+      <MasterSearchDialog
+        open={masterSearchTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setMasterSearchTarget(null);
+        }}
+        initialQuery={masterSearchTarget?.initialQuery || ''}
+        rowLabel={masterSearchTarget?.rowLabel}
+        onSelectProduct={handleSelectMasterProduct}
+      />
     </Card>
   );
 };

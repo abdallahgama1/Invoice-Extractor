@@ -7,12 +7,28 @@ const api = axios.create({
   },
 });
 
+export interface MasterSuggestion {
+  barcode: string;
+  item_name: string;
+  cost_price: number;
+  reason: string;
+}
+
+export interface MasterSearchResult {
+  barcode: string;
+  item_name: string;
+  category: string;
+  cost_price: number;
+  selling_price: number;
+}
+
 export const extractInvoice = async (
   files: File | File[], 
   model?: string, 
   billType?: string,
   partnerId?: string | number,
-  historyId?: number | null
+  historyId?: number | null,
+  promptNotes?: string
 ) => {
   const fileList = Array.isArray(files) ? files : [files];
   const formData = new FormData();
@@ -36,12 +52,35 @@ export const extractInvoice = async (
   if (historyId) {
     formData.append('historyId', String(historyId));
   }
+
+  if (promptNotes && promptNotes.trim()) {
+    formData.append('promptNotes', promptNotes.trim());
+  }
   
   try {
     const response = await api.post('/extract-invoice', formData, {
       headers: {
         'Content-Type': 'multipart/form-data',
       },
+    });
+    return response.data;
+  } catch (error: any) {
+    if (error.response && error.response.data && error.response.data.error) {
+      throw new Error(error.response.data.error);
+    }
+    throw error;
+  }
+};
+
+export const reExtractInvoice = async (
+  historyId: number,
+  model?: string,
+  promptNotes?: string
+) => {
+  try {
+    const response = await api.post(`/re-extract/${historyId}`, {
+      model: model || undefined,
+      promptNotes: promptNotes ?? '',
     });
     return response.data;
   } catch (error: any) {
@@ -77,6 +116,8 @@ export const updateHistoryItem = async (id: number, data: {
   f_date?: string;
   status?: string;
   line_items?: any;
+  prompt_notes?: string;
+  invoice_grand_total?: number | null;
 }) => {
   const response = await api.patch(`/history/${id}`, data);
   return response.data;
@@ -109,17 +150,89 @@ export const deleteHistoryItem = async (id: number) => {
   return response.data;
 };
 
+export const MASTER_PRODUCTS_UPDATED_EVENT = 'invoice_extractor_master_products_updated';
+
+export const getMasterProductStats = async () => {
+  const response = await api.get('/products/stats');
+  return response.data;
+};
+
 export const uploadMasterFile = async (file: File) => {
   const formData = new FormData();
   formData.append('file', file);
   const response = await api.post('/products/upload', formData, {
     headers: { 'Content-Type': 'multipart/form-data' }
   });
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(MASTER_PRODUCTS_UPDATED_EVENT, { detail: response.data }));
+  }
   return response.data;
 };
 
-export const validateProducts = async (barcodes: string[]) => {
-  const response = await api.post('/products/validate', { barcodes });
+export const validateProducts = async (
+  barcodes: string[],
+  items?: Array<{ barcode: string; product_name?: string }>
+) => {
+  const response = await api.post('/products/validate', { barcodes, items });
+  return response.data;
+};
+
+export const searchMasterProducts = async (
+  query: string,
+  limit = 25
+): Promise<MasterSearchResult[]> => {
+  const response = await api.get('/products/search', {
+    params: { q: query, limit },
+  });
+  return response.data || [];
+};
+
+// Partners SQLite API
+export const fetchPartners = async (type?: string) => {
+  const response = await api.get('/partners', {
+    params: type ? { type } : undefined,
+  });
+  return response.data;
+};
+
+export const upsertPartnerApi = async (partner: any) => {
+  const response = await api.post('/partners', partner);
+  return response.data;
+};
+
+export const updatePartnerRuleApi = async (
+  type: string,
+  code: string,
+  aiPromptNotes: string
+) => {
+  const response = await api.patch(
+    `/partners/${encodeURIComponent(type)}/${encodeURIComponent(code)}/rule`,
+    { aiPromptNotes }
+  );
+  return response.data;
+};
+
+export const deletePartnerApi = async (type: string, code: string) => {
+  const response = await api.delete(
+    `/partners/${encodeURIComponent(type)}/${encodeURIComponent(code)}`
+  );
+  return response.data;
+};
+
+export const bulkDeletePartnersApi = async (
+  items: Array<{ code: string; type: string }>
+) => {
+  const response = await api.post('/partners/bulk-delete', { items });
+  return response.data;
+};
+
+export const resetPartnersApi = async () => {
+  const response = await api.post('/partners/reset');
+  return response.data;
+};
+
+export const migrateLocalPartnersApi = async (partners: any[]) => {
+  const response = await api.post('/partners/migrate-local', { partners });
   return response.data;
 };
 

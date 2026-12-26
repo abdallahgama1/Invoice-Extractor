@@ -123,6 +123,8 @@ router.patch('/:id', (req, res, next) => {
       f_date,
       status,
       line_items,
+      prompt_notes,
+      invoice_grand_total,
     } = req.body;
 
     const updates = [];
@@ -163,6 +165,14 @@ router.patch('/:id', (req, res, next) => {
     if (line_items !== undefined) {
       updates.push('line_items = ?');
       params.push(typeof line_items === 'string' ? line_items : JSON.stringify(line_items));
+    }
+    if (prompt_notes !== undefined) {
+      updates.push('prompt_notes = ?');
+      params.push(prompt_notes);
+    }
+    if (invoice_grand_total !== undefined) {
+      updates.push('invoice_grand_total = ?');
+      params.push(invoice_grand_total === null || invoice_grand_total === '' ? null : Number(invoice_grand_total));
     }
 
     if (updates.length === 0) {

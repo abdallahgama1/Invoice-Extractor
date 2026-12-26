@@ -1,3 +1,5 @@
+import * as api from './api';
+
 export interface Partner {
   code: string;
   name: string;
@@ -6,6 +8,7 @@ export interface Partner {
   phone?: string;
   address?: string;
   notes?: string;
+  aiPromptNotes?: string;
   isCustom?: boolean;
 }
 
@@ -172,6 +175,16 @@ export const DEFAULT_SUPPLIERS: Partner[] = [
   { code: '301', name: 'دريم اسبراي', type: 'supplier' },
   { code: '302', name: 'مريم شجلام', type: 'supplier' },
   { code: '303', name: 'جواهر اكسسوار', type: 'supplier' },
+  { code: '304', name: 'يوني ليفر شامبو كريم', type: 'supplier' },
+  { code: '305', name: 'جاد اكسسوار', type: 'supplier' },
+  { code: '306', name: 'زارع اكسسوار', type: 'supplier' },
+  { code: '307', name: 'محمد حمص', type: 'supplier' },
+  { code: '308', name: 'احمد حسن (مثبت محمود سعيد)', type: 'supplier' },
+  { code: '309', name: 'انفنتي اكسسوار', type: 'supplier' },
+  { code: '310', name: 'سوريال نظارات', type: 'supplier' },
+  { code: '311', name: 'كارمينا مانيكير', type: 'supplier' },
+  { code: '312', name: 'فايبز شامبو كريم', type: 'supplier' },
+  { code: '313', name: 'فورام شيجلام', type: 'supplier' },
 ];
 
 export const DEFAULT_AGENTS: Partner[] = [
@@ -189,7 +202,9 @@ export const ALL_DEFAULT_PARTNERS: Partner[] = [
   ...DEFAULT_AGENTS,
 ];
 
-const STORAGE_KEY = 'invoice_extractor_erp_partners_v3';
+const STORAGE_KEY = 'invoice_extractor_erp_partners_v4';
+const LEGACY_STORAGE_KEY = 'invoice_extractor_erp_partners_v3';
+const MIGRATED_TO_SQLITE_KEY = 'invoice_extractor_partners_sqlite_migrated_v1';
 
 export const PARTNERS_UPDATED_EVENT = 'invoice_extractor_partners_updated';
 
@@ -199,7 +214,10 @@ const notifyPartnersUpdated = () => {
   }
 };
 
-export const getPartners = (type?: 'supplier' | 'customer' | 'agent'): Partner[] => {
+let cachedPartners: Partner[] | null = null;
+let serverInitPromise: Promise<Partner[]> | null = null;
+
+const readLocalFallback = (): Partner[] => {
   let list: Partner[] = ALL_DEFAULT_PARTNERS;
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
@@ -209,17 +227,87 @@ export const getPartners = (type?: 'supplier' | 'customer' | 'agent'): Partner[]
         list = parsed;
       }
     } else {
-      // First initialization: seed with default partners
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(ALL_DEFAULT_PARTNERS));
+      const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+      if (legacy) {
+        const legacyParsed = JSON.parse(legacy);
+        if (Array.isArray(legacyParsed) && legacyParsed.length > 0) {
+          const existingKeys = new Set(legacyParsed.map((p: Partner) => `${p.type}-${p.code}`));
+          const newlyAddedDefaults = ALL_DEFAULT_PARTNERS.filter(
+            (p) => !existingKeys.has(`${p.type}-${p.code}`)
+          );
+          list = [...legacyParsed, ...newlyAddedDefaults];
+        }
+      }
     }
   } catch (e) {
-    console.error('Failed to load partners from localStorage:', e);
-  }
-
-  if (type) {
-    return list.filter(p => p.type === type);
+    console.error('Failed to load partners from localStorage fallback:', e);
   }
   return list;
+};
+
+const persistCacheLocally = (list: Partner[]) => {
+  cachedPartners = list;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // Non-fatal fallback cache write
+  }
+};
+
+/**
+ * Hydrates partners from SQLite backend on app startup, performing a safe one-time
+ * migration of any custom partners or saved AI rules from browser localStorage.
+ */
+export const initPartnersFromServer = async (): Promise<Partner[]> => {
+  if (serverInitPromise) return serverInitPromise;
+
+  serverInitPromise = (async () => {
+    try {
+      const alreadyMigrated = localStorage.getItem(MIGRATED_TO_SQLITE_KEY) === 'true';
+      if (!alreadyMigrated) {
+        const rawLocal = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
+        if (rawLocal) {
+          try {
+            const parsed = JSON.parse(rawLocal);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              const res = await api.migrateLocalPartnersApi(parsed);
+              if (res?.partners && Array.isArray(res.partners)) {
+                localStorage.setItem(MIGRATED_TO_SQLITE_KEY, 'true');
+                persistCacheLocally(res.partners);
+                notifyPartnersUpdated();
+                return res.partners;
+              }
+            }
+          } catch (migErr) {
+            console.warn('Local partner migration warning:', migErr);
+          }
+        }
+        localStorage.setItem(MIGRATED_TO_SQLITE_KEY, 'true');
+      }
+
+      const serverPartners = await api.fetchPartners();
+      if (Array.isArray(serverPartners) && serverPartners.length > 0) {
+        persistCacheLocally(serverPartners);
+        notifyPartnersUpdated();
+        return serverPartners;
+      }
+    } catch (err) {
+      console.warn('Failed to sync partners from SQLite backend (using cached list):', err);
+    }
+    return getPartners();
+  })();
+
+  return serverInitPromise;
+};
+
+export const getPartners = (type?: 'supplier' | 'customer' | 'agent'): Partner[] => {
+  if (!cachedPartners) {
+    cachedPartners = readLocalFallback();
+  }
+  if (type) {
+    return cachedPartners.filter(p => p.type === type);
+  }
+  return cachedPartners;
 };
 
 export const savePartner = (partner: Partner): void => {
@@ -227,16 +315,24 @@ export const savePartner = (partner: Partner): void => {
     const currentList = getPartners();
     const index = currentList.findIndex(p => p.code === partner.code && p.type === partner.type);
     let updated: Partner[];
+    const mergedPartner: Partner =
+      index >= 0
+        ? { ...currentList[index], ...partner, isCustom: true }
+        : { ...partner, isCustom: true };
     if (index >= 0) {
       updated = [...currentList];
-      updated[index] = { ...updated[index], ...partner, isCustom: true };
+      updated[index] = mergedPartner;
     } else {
-      updated = [{ ...partner, isCustom: true }, ...currentList];
+      updated = [mergedPartner, ...currentList];
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    persistCacheLocally(updated);
     notifyPartnersUpdated();
+
+    api.upsertPartnerApi(mergedPartner).catch((err) => {
+      console.error('Failed to persist partner to SQLite:', err);
+    });
   } catch (e) {
-    console.error('Failed to save partner to localStorage:', e);
+    console.error('Failed to save partner:', e);
   }
 };
 
@@ -244,10 +340,14 @@ export const deletePartner = (code: string, type: 'supplier' | 'customer' | 'age
   try {
     const currentList = getPartners();
     const updated = currentList.filter(p => !(p.code === code && p.type === type));
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    persistCacheLocally(updated);
     notifyPartnersUpdated();
+
+    api.deletePartnerApi(type, code).catch((err) => {
+      console.error('Failed to delete partner from SQLite:', err);
+    });
   } catch (e) {
-    console.error('Failed to delete partner from localStorage:', e);
+    console.error('Failed to delete partner:', e);
   }
 };
 
@@ -256,19 +356,71 @@ export const deletePartners = (items: {code: string, type: 'supplier' | 'custome
     const currentList = getPartners();
     const toDelete = new Set(items.map(i => `${i.code}-${i.type}`));
     const updated = currentList.filter(p => !toDelete.has(`${p.code}-${p.type}`));
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    persistCacheLocally(updated);
     notifyPartnersUpdated();
+
+    api.bulkDeletePartnersApi(items).catch((err) => {
+      console.error('Failed to bulk delete partners from SQLite:', err);
+    });
   } catch (e) {
-    console.error('Failed to bulk delete partners from localStorage:', e);
+    console.error('Failed to bulk delete partners:', e);
   }
 };
 
 export const resetPartnersToDefault = (): void => {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(ALL_DEFAULT_PARTNERS));
+    persistCacheLocally(ALL_DEFAULT_PARTNERS);
     notifyPartnersUpdated();
+
+    api
+      .resetPartnersApi()
+      .then((res) => {
+        if (res?.partners && Array.isArray(res.partners)) {
+          persistCacheLocally(res.partners);
+          notifyPartnersUpdated();
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to reset partners in SQLite:', err);
+      });
   } catch (e) {
     console.error('Failed to reset partners to default:', e);
+  }
+};
+
+export const getPartnerByCode = (
+  code: string,
+  type: 'supplier' | 'customer' | 'agent'
+): Partner | undefined => {
+  if (!code) return undefined;
+  return getPartners(type).find(p => p.code === String(code));
+};
+
+export const updatePartnerPromptNotes = (
+  code: string,
+  type: 'supplier' | 'customer' | 'agent',
+  aiPromptNotes: string
+): void => {
+  try {
+    const currentList = getPartners();
+    const index = currentList.findIndex(p => p.code === String(code) && p.type === type);
+    if (index < 0) return;
+
+    const updated = [...currentList];
+    const trimmed = aiPromptNotes.trim();
+    updated[index] = {
+      ...updated[index],
+      aiPromptNotes: trimmed || undefined,
+      isCustom: true,
+    };
+    persistCacheLocally(updated);
+    notifyPartnersUpdated();
+
+    api.updatePartnerRuleApi(type, String(code), trimmed).catch((err) => {
+      console.error('Failed to persist partner AI rule to SQLite:', err);
+    });
+  } catch (e) {
+    console.error('Failed to update partner AI prompt notes:', e);
   }
 };
 
