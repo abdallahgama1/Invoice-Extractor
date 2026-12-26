@@ -15,11 +15,11 @@ const badgeVariants = cva(
           "border-transparent bg-destructive text-destructive-foreground shadow hover:bg-destructive/80",
         outline: "text-foreground border-border",
         success:
-          "border-emerald-500/20 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border",
+          "border-emerald-500/25 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border",
         info:
-          "border-blue-500/20 bg-blue-500/10 text-blue-600 dark:text-blue-400 border",
+          "border-blue-500/25 bg-blue-500/12 text-blue-600 dark:text-blue-400 border",
         warning:
-          "border-amber-500/20 bg-amber-500/10 text-amber-600 dark:text-amber-400 border",
+          "border-amber-500/25 bg-amber-500/12 text-amber-600 dark:text-amber-400 border",
       },
     },
     defaultVariants: {

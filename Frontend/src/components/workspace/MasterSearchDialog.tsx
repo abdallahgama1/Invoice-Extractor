@@ -10,6 +10,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { searchMasterProducts, type MasterSearchResult } from '@/services/api';
+import { formatMoney } from '@/lib/utils';
 
 interface MasterSearchDialogProps {
   open: boolean;
@@ -184,12 +185,12 @@ export const MasterSearchDialog: React.FC<MasterSearchDialogProps> = ({
 
                 <div className="shrink-0 flex items-center gap-3">
                   <div className="text-right">
-                    <div className="text-[11px] font-mono font-bold text-foreground">
-                      Cost: ${Number(product.cost_price || 0).toFixed(2)}
+                    <div className="text-[11px] font-mono tabular-nums font-bold text-foreground">
+                      Cost: ${formatMoney(product.cost_price || 0)}
                     </div>
                     {Number(product.selling_price) > 0 && (
-                      <div className="text-[10px] font-mono text-muted-foreground">
-                        Sell: ${Number(product.selling_price).toFixed(2)}
+                      <div className="text-[10px] font-mono tabular-nums text-muted-foreground">
+                        Sell: ${formatMoney(product.selling_price)}
                       </div>
                     )}
                   </div>

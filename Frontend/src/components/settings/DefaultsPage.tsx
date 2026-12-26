@@ -307,7 +307,7 @@ export const DefaultsPage: React.FC = () => {
                 autoVerifyGrandTotal: e.target.checked,
               }))
             }
-            className="w-4 h-4 rounded border-border text-primary focus:ring-primary accent-primary cursor-pointer shrink-0"
+            className="erp-checkbox"
           />
         </label>
       </Card>

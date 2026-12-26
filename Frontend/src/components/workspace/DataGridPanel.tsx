@@ -35,9 +35,9 @@ import {
 } from 'lucide-react';
 import { ImagePanel } from '@/components/workspace/ImagePanel';
 import { MasterSearchDialog } from '@/components/workspace/MasterSearchDialog';
-import { normalizeArabicNumerals, normalizeLocalBarcode } from '@/lib/utils';
+import { normalizeArabicNumerals, normalizeLocalBarcode, formatMoney } from '@/lib/utils';
 
-const ROW_HEIGHT = 49;
+const ROW_HEIGHT = 50;
 const VIRTUAL_OVERSCAN = 10;
 
 const getPriceVariancePct = (item: LineItem): number | null => {
@@ -96,12 +96,12 @@ const LineItemRow = React.memo<LineItemRowProps>(({
   return (
     <TableRow
       style={{ height: `${ROW_HEIGHT}px` }}
-      className={`group ${
+      className={`group border-b border-border/50 ${
         isNotFound
-          ? 'bg-rose-500/10 hover:bg-rose-500/15'
+          ? 'shadow-[inset_3px_0_0_0_rgba(244,63,94,0.85)] bg-rose-500/[0.045] hover:bg-rose-500/[0.085]'
           : isSelected
-          ? 'bg-primary/5'
-          : 'hover:bg-muted/40'
+          ? 'bg-primary/[0.08] hover:bg-primary/[0.11]'
+          : 'even:bg-foreground/[0.014] hover:bg-muted/50'
       }`}
     >
       <TableCell className="p-2 text-center">
@@ -109,10 +109,10 @@ const LineItemRow = React.memo<LineItemRowProps>(({
           type="checkbox"
           checked={isSelected}
           onChange={(e) => onSelectRow(index, e.target.checked)}
-          className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary accent-primary cursor-pointer translate-y-[2px]"
+          className="erp-checkbox"
         />
       </TableCell>
-      <TableCell className={`p-2 text-center text-xs font-mono ${isNotFound ? 'text-rose-600 dark:text-rose-400 font-bold' : 'text-muted-foreground'}`}>
+      <TableCell className={`p-2 text-center text-xs font-mono tabular-nums ${isNotFound ? 'text-rose-400/90 font-semibold' : 'text-muted-foreground/80'}`}>
         {String(index + 1).padStart(2, '0')}
       </TableCell>
 
@@ -123,14 +123,14 @@ const LineItemRow = React.memo<LineItemRowProps>(({
             onChange={(e) => onCellChange(index, 'barcode', e.target.value)}
             disabled={disabled}
             placeholder="Barcode..."
-            className={`h-8 bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring text-xs font-mono font-medium placeholder:text-muted-foreground/40 rounded-lg shadow-none ${
-              isNotFound ? 'text-rose-600 dark:text-rose-400 font-bold' : 'text-primary'
+            className={`h-8 bg-transparent border-transparent hover:border-border/80 focus:bg-background focus:border-ring text-[13px] font-mono tabular-nums font-medium placeholder:text-muted-foreground/40 rounded-lg shadow-none ${
+              isNotFound ? 'text-rose-500 dark:text-rose-400 font-semibold' : 'text-primary'
             }`}
           />
           {isNotFound && (
             <span
               title="Barcode not found in Master Product Sheet"
-              className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/25"
+              className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-rose-500/12 text-rose-500 dark:text-rose-400 border border-rose-500/25"
             >
               <AlertTriangle className="h-2.5 w-2.5" />
               Missing
@@ -142,7 +142,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
               disabled={disabled}
               onClick={(e) => onOpenFixMenu(index, item, e.currentTarget)}
               title="Suggested close matches in Master Product Sheet"
-              className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/35 hover:bg-amber-500/25 cursor-pointer"
+              className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 cursor-pointer"
             >
               <Wand2 className="h-2.5 w-2.5" />
               Fix?
@@ -153,7 +153,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
               disabled={disabled}
               onClick={() => onOpenMasterSearch(index, item)}
               title="Search full Master Product Catalog"
-              className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-primary/10 text-primary border border-primary/25 hover:bg-primary/20 cursor-pointer"
+              className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-primary/12 text-primary border border-primary/25 hover:bg-primary/20 cursor-pointer"
             >
               <Search className="h-2.5 w-2.5" />
               Search
@@ -167,10 +167,9 @@ const LineItemRow = React.memo<LineItemRowProps>(({
           value={item.product_name}
           onChange={(e) => onCellChange(index, 'product_name', e.target.value)}
           disabled={disabled}
+          dir="auto"
           placeholder="Item description..."
-          className={`h-8 bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring text-xs font-medium placeholder:text-muted-foreground/40 rounded-lg shadow-none ${
-            isNotFound ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'
-          }`}
+          className="h-8 bg-transparent border-transparent hover:border-border/80 focus:bg-background focus:border-ring text-[13px] font-medium text-foreground placeholder:text-muted-foreground/40 rounded-lg shadow-none"
         />
       </TableCell>
 
@@ -181,9 +180,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
           value={item.quantity}
           onChange={(e) => onCellChange(index, 'quantity', e.target.value)}
           disabled={disabled}
-          className={`h-8 text-right bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring text-xs font-semibold rounded-lg shadow-none ${
-            isNotFound ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'
-          }`}
+          className="h-8 text-right bg-transparent border-transparent hover:border-border/80 focus:bg-background focus:border-ring text-[13px] font-mono tabular-nums font-medium text-foreground rounded-lg shadow-none"
         />
       </TableCell>
 
@@ -191,13 +188,13 @@ const LineItemRow = React.memo<LineItemRowProps>(({
         <div className="flex items-center justify-end gap-1.5">
           {hasPriceAlert && (
             <span
-              title={`Master Cost: $${costVal.toFixed(2)} • Invoice: $${Number(item.price).toFixed(2)} (${priceDiffVal > 0 ? '+' : ''}$${priceDiffVal.toFixed(2)} / ${(pctDiff as number) > 0 ? '+' : ''}${(pctDiff as number).toFixed(1)}%)`}
-              className={`shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold border ${
+              title={`Master Cost: $${formatMoney(costVal)} • Invoice: $${formatMoney(item.price)} (${priceDiffVal > 0 ? '+' : '-'}$${formatMoney(Math.abs(priceDiffVal))} / ${(pctDiff as number) > 0 ? '+' : ''}${(pctDiff as number).toFixed(1)}%)`}
+              className={`shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums font-semibold border ${
                 isSevereIncrease
-                  ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30'
+                  ? 'bg-rose-500/15 text-rose-500 dark:text-rose-400 border-rose-500/30'
                   : isPriceIncrease
-                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35'
-                  : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30'
+                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-500/30'
+                  : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
               }`}
             >
               {isPriceIncrease ? '▲' : '▼'} {isPriceIncrease ? '+' : ''}
@@ -211,15 +208,13 @@ const LineItemRow = React.memo<LineItemRowProps>(({
             value={item.price}
             onChange={(e) => onCellChange(index, 'price', e.target.value)}
             disabled={disabled}
-            className={`h-8 w-24 text-right bg-transparent border-transparent hover:border-border focus:bg-background focus:border-ring text-xs font-semibold rounded-lg shadow-none ${
-              isNotFound ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'
-            }`}
+            className="h-8 w-24 text-right bg-transparent border-transparent hover:border-border/80 focus:bg-background focus:border-ring text-[13px] font-mono tabular-nums font-medium text-foreground rounded-lg shadow-none"
           />
         </div>
       </TableCell>
 
-      <TableCell className={`p-2 text-right pr-4 font-mono text-xs font-bold align-middle ${isNotFound ? 'text-rose-600 dark:text-rose-400' : 'text-foreground'}`}>
-        ${lineTotal.toFixed(2)}
+      <TableCell className="p-2 text-right pr-4 font-mono tabular-nums text-[13px] font-semibold align-middle text-foreground">
+        ${formatMoney(lineTotal)}
       </TableCell>
 
       <TableCell className="p-2 text-center">
@@ -620,122 +615,34 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
   };
 
   return (
-    <Card className="flex flex-col h-full bg-card border-border rounded-2xl overflow-hidden shadow-sm flex-1 min-h-[360px]">
-      {/* Header Bar */}
-      <div className="flex items-center justify-between px-6 py-4 border-b border-border bg-card shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="h-8 w-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-            <FileSpreadsheet className="h-4 w-4" />
+    <Card className="flex flex-col h-full bg-card border-border/80 rounded-2xl overflow-hidden shadow-xs flex-1 min-h-[360px]">
+      {/* Re-balanced Header Bar: Context & Filters on Left, Clear Action Hierarchy on Right */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-b border-border/70 bg-card shrink-0">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="h-7 w-7 rounded-lg bg-primary/12 text-primary flex items-center justify-center">
+            <FileSpreadsheet className="h-3.5 w-3.5" />
           </div>
-          <div>
-            <h3 className="text-sm font-bold text-foreground tracking-tight">Extracted Line Items</h3>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2.5 flex-wrap justify-end">
-          {selectedIndices.size > 0 && (
-            <Button
-              variant="destructive"
-              size="sm"
-              onClick={handleDeleteSelected}
-              disabled={disabled}
-              className="gap-1.5 h-8 text-xs font-semibold rounded-xl"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Delete {selectedIndices.size}
-            </Button>
-          )}
-
-          {hasImages && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setShowDocModal(true)}
-              className="gap-1.5 h-8 text-xs font-semibold rounded-xl"
-              title="Preview original uploaded invoice document"
-            >
-              <FileImage className="h-3.5 w-3.5 text-primary" />
-              <span>Source Document</span>
-              <Badge variant="secondary" className="px-1.5 py-0 text-[10px] font-mono">
-                {images.length} {images.length === 1 ? 'Page' : 'Pages'}
-              </Badge>
-            </Button>
-          )}
-
-          {canReExtract && onReExtract && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={openReExtractModal}
-              disabled={disabled}
-              className="gap-1.5 h-8 text-xs font-semibold rounded-xl text-primary border-primary/25 bg-primary/5 hover:bg-primary/10"
-              title="Re-extract this document with custom AI prompt notes"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>Re-extract</span>
-              {promptNotes.trim().length > 0 && (
-                <span className="h-1.5 w-1.5 rounded-full bg-primary" title="Custom notes attached" />
-              )}
-            </Button>
-          )}
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleAddRow}
-            disabled={disabled}
-            className="gap-1.5 h-8 text-xs font-semibold rounded-xl"
-          >
-            <Plus className="h-3.5 w-3.5 text-muted-foreground" />
-            Add Row
-          </Button>
-
-          {onExportClick && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onExportClick}
-              disabled={disabled || lineItems.length === 0}
-              className="gap-1.5 h-8 text-xs font-semibold rounded-xl text-emerald-600 dark:text-emerald-400 border-emerald-500/20 bg-emerald-500/5 hover:bg-emerald-500/10"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Export Excel</span>
-            </Button>
-          )}
-
-          {priceAlertCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setGridFilter(prev => prev === 'price-alerts' ? 'all' : 'price-alerts')}
-              title={`Click to ${gridFilter === 'price-alerts' ? 'show all rows' : `filter to ${priceAlertCount} items differing by ≥ ${priceVarianceThresholdPct}% from Master Cost`}`}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border cursor-pointer ${
-                gridFilter === 'price-alerts'
-                  ? 'bg-amber-500 text-white border-amber-600 shadow-xs'
-                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35 hover:bg-amber-500/25'
-              }`}
-            >
-              <TrendingUp className="h-3.5 w-3.5" />
-              <span>{priceAlertCount} Price {priceAlertCount === 1 ? 'Alert' : 'Alerts'}</span>
-              {gridFilter === 'price-alerts' && <X className="h-3 w-3 ml-0.5" />}
-            </button>
-          )}
+          <h3 className="text-sm font-bold text-foreground tracking-tight">Line Items</h3>
+          <Badge variant="secondary" className="text-[11px] font-mono tabular-nums font-semibold px-2 py-0.5">
+            {gridFilter !== 'all' ? `${visibleRows.length} / ${lineItems.length}` : lineItems.length}
+          </Badge>
 
           {notFoundCount > 0 && (
-            <div className="inline-flex items-center gap-1">
+            <div className="inline-flex items-center gap-1 ml-1">
               <button
                 type="button"
                 onClick={() => setGridFilter(prev => prev === 'missing' ? 'all' : 'missing')}
                 title={`Click to ${gridFilter === 'missing' ? 'show all rows' : 'filter to Missing items only'}`}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold border cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
                   gridFilter === 'missing'
-                    ? 'bg-rose-600 text-white border-rose-700 shadow-xs'
-                    : 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30 hover:bg-rose-500/25'
+                    ? 'bg-rose-600 text-white border-rose-700'
+                    : 'bg-rose-500/12 text-rose-500 dark:text-rose-400 border-rose-500/25 hover:bg-rose-500/20'
                 }`}
               >
                 {gridFilter === 'missing' ? (
-                  <Filter className="h-3.5 w-3.5" />
+                  <Filter className="h-3 w-3" />
                 ) : (
-                  <AlertTriangle className="h-3.5 w-3.5" />
+                  <AlertTriangle className="h-3 w-3" />
                 )}
                 <span>{notFoundCount} Not Found</span>
                 {gridFilter === 'missing' && <X className="h-3 w-3 ml-0.5" />}
@@ -755,9 +662,93 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
             </div>
           )}
 
-          <Badge variant="secondary" className="text-xs font-mono font-bold px-3 py-1">
-            {gridFilter !== 'all' ? `${visibleRows.length} / ${lineItems.length}` : `${lineItems.length} items`}
-          </Badge>
+          {priceAlertCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setGridFilter(prev => prev === 'price-alerts' ? 'all' : 'price-alerts')}
+              title={`Click to ${gridFilter === 'price-alerts' ? 'show all rows' : `filter to ${priceAlertCount} items differing by ≥ ${priceVarianceThresholdPct}% from Master Cost`}`}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                gridFilter === 'price-alerts'
+                  ? 'bg-amber-600 text-white border-amber-700'
+                  : 'bg-amber-500/12 text-amber-600 dark:text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
+              }`}
+            >
+              <TrendingUp className="h-3 w-3" />
+              <span>{priceAlertCount} Price {priceAlertCount === 1 ? 'Alert' : 'Alerts'}</span>
+              {gridFilter === 'price-alerts' && <X className="h-3 w-3 ml-0.5" />}
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap justify-end">
+          {selectedIndices.size > 0 && (
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={handleDeleteSelected}
+              disabled={disabled}
+              className="gap-1.5 h-8 text-xs font-semibold rounded-xl"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete {selectedIndices.size}
+            </Button>
+          )}
+
+          {hasImages && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowDocModal(true)}
+              className="gap-1.5 h-8 text-xs font-medium text-muted-foreground hover:text-foreground rounded-xl"
+              title="Preview original uploaded invoice document"
+            >
+              <FileImage className="h-3.5 w-3.5 text-primary" />
+              <span>Source</span>
+              <span className="text-[10px] font-mono bg-muted px-1.5 py-0.5 rounded">
+                {images.length}p
+              </span>
+            </Button>
+          )}
+
+          {canReExtract && onReExtract && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={openReExtractModal}
+              disabled={disabled}
+              className="gap-1.5 h-8 text-xs font-medium text-muted-foreground hover:text-foreground rounded-xl"
+              title="Re-extract this document with custom AI prompt notes"
+            >
+              <RefreshCw className="h-3.5 w-3.5 text-primary" />
+              <span>Re-extract</span>
+              {promptNotes.trim().length > 0 && (
+                <span className="h-1.5 w-1.5 rounded-full bg-primary" title="Custom notes attached" />
+              )}
+            </Button>
+          )}
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleAddRow}
+            disabled={disabled}
+            className="gap-1.5 h-8 text-xs font-medium rounded-xl border-border/80"
+          >
+            <Plus className="h-3.5 w-3.5 text-muted-foreground" />
+            Add Row
+          </Button>
+
+          {onExportClick && (
+            <Button
+              size="sm"
+              onClick={onExportClick}
+              disabled={disabled || lineItems.length === 0}
+              className="gap-1.5 h-8 px-3.5 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Export Excel</span>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -798,7 +789,7 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
                   type="checkbox"
                   checked={visibleRows.length > 0 && visibleRows.every(r => selectedIndices.has(r.originalIndex))}
                   onChange={(e) => handleSelectAllVisible(e.target.checked)}
-                  className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary accent-primary cursor-pointer translate-y-[2px]"
+                  className="erp-checkbox"
                   title="Select All"
                 />
               </TableHead>
@@ -881,33 +872,33 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
       </div>
 
       {/* Footer Metrics Summary */}
-      <div className="bg-muted/30 border-t border-border px-6 py-3.5 shrink-0 flex flex-col sm:flex-row justify-between items-center gap-3">
-        <div className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-2">
+      <div className="bg-muted/25 border-t border-border/70 px-5 py-3 shrink-0 flex flex-col sm:flex-row justify-between items-center gap-3">
+        <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-2">
           <span className="h-2 w-2 rounded-full bg-emerald-500" />
           Extraction Summary
         </div>
 
-        <div className="flex items-center gap-3 sm:gap-4 flex-wrap justify-end">
+        <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap justify-end">
           {/* Item Count */}
-          <div className="flex items-center gap-2 bg-card px-3 py-1.5 rounded-xl border border-border shadow-xs">
+          <div className="flex items-center gap-2 bg-background/70 px-3 py-1.5 rounded-xl border border-border/70">
             <Layers className="h-3.5 w-3.5 text-primary" />
             <span className="text-xs text-muted-foreground">Lines:</span>
-            <span className="text-xs font-bold text-foreground">{lineItems.length}</span>
+            <span className="text-xs font-mono tabular-nums font-bold text-foreground">{lineItems.length.toLocaleString()}</span>
           </div>
 
           {/* Total Quantity */}
-          <div className="flex items-center gap-2 bg-card px-3 py-1.5 rounded-xl border border-border shadow-xs">
+          <div className="flex items-center gap-2 bg-background/70 px-3 py-1.5 rounded-xl border border-border/70">
             <Package className="h-3.5 w-3.5 text-primary" />
-            <span className="text-xs text-muted-foreground">Total Qty:</span>
-            <span className="text-xs font-bold text-foreground">{totalQuantity}</span>
+            <span className="text-xs text-muted-foreground">Qty:</span>
+            <span className="text-xs font-mono tabular-nums font-bold text-foreground">{totalQuantity.toLocaleString()}</span>
           </div>
 
           {/* Grand Total */}
           <Badge variant="success" className="px-3.5 py-1.5 text-xs font-bold gap-1.5 rounded-xl">
             <DollarSign className="h-3.5 w-3.5" />
-            <span>Grand Total:</span>
-            <span className="text-sm font-extrabold tracking-tight">
-              ${totalAmount.toFixed(2)}
+            <span>Total:</span>
+            <span className="text-[13px] font-mono tabular-nums font-extrabold tracking-tight">
+              ${formatMoney(totalAmount)}
             </span>
           </Badge>
 
@@ -918,21 +909,21 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
             return isMatch ? (
               <Badge
                 variant="outline"
-                title={`Extracted line totals match the printed invoice total ($${invoiceGrandTotal.toFixed(2)})`}
-                className="px-2.5 py-1.5 text-[11px] font-bold gap-1.5 rounded-xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30"
+                title={`Extracted line totals match the printed invoice total ($${formatMoney(invoiceGrandTotal)})`}
+                className="px-2.5 py-1.5 text-[11px] font-semibold gap-1.5 rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 font-mono tabular-nums"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>Matches Invoice (${invoiceGrandTotal.toFixed(2)})</span>
+                <span>Matches Invoice (${formatMoney(invoiceGrandTotal)})</span>
               </Badge>
             ) : (
               <Badge
                 variant="outline"
-                title={`Printed invoice footer total is $${invoiceGrandTotal.toFixed(2)} — difference of ${diff > 0 ? '+' : ''}$${diff.toFixed(2)} (check for missed rows, discounts, or tax)`}
-                className="px-2.5 py-1.5 text-[11px] font-bold gap-1.5 rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35"
+                title={`Printed invoice footer total is $${formatMoney(invoiceGrandTotal)} — difference of ${diff > 0 ? '+' : '-'}$${formatMoney(Math.abs(diff))} (check for missed rows, discounts, or tax)`}
+                className="px-2.5 py-1.5 text-[11px] font-semibold gap-1.5 rounded-xl bg-amber-500/12 text-amber-600 dark:text-amber-300 border-amber-500/30 font-mono tabular-nums"
               >
                 <AlertTriangle className="h-3.5 w-3.5" />
                 <span>
-                  Invoice Total: ${invoiceGrandTotal.toFixed(2)} (Diff: {diff > 0 ? '+' : ''}${diff.toFixed(2)})
+                  Invoice: ${formatMoney(invoiceGrandTotal)} (Diff: {diff > 0 ? '+' : '-'}${formatMoney(Math.abs(diff))})
                 </span>
               </Badge>
             );
@@ -978,8 +969,8 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
                       {sugg.reason}
                     </span>
                     {sugg.cost_price > 0 && (
-                      <span className="font-mono text-[10px] text-muted-foreground">
-                        ${Number(sugg.cost_price).toFixed(2)}
+                      <span className="font-mono tabular-nums text-[10px] text-muted-foreground">
+                        ${formatMoney(sugg.cost_price)}
                       </span>
                     )}
                   </div>
@@ -1064,7 +1055,7 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
                   type="checkbox"
                   checked={saveAsPartnerRule}
                   onChange={(e) => setSaveAsPartnerRule(e.target.checked)}
-                  className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary accent-primary cursor-pointer"
+                  className="erp-checkbox"
                 />
                 <span className="text-xs text-foreground">
                   Save as default AI rule for{' '}

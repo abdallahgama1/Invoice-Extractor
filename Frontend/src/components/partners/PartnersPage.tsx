@@ -387,7 +387,7 @@ export const PartnersPage: React.FC<PartnersPageProps> = React.memo(({
                     type="checkbox"
                     checked={paginatedPartners.length > 0 && paginatedPartners.every(p => selectedPartnerIds.has(`${p.code}-${p.type}`))}
                     onChange={(e) => handleSelectAll(e.target.checked)}
-                    className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary accent-primary cursor-pointer translate-y-[2px]"
+                    className="erp-checkbox"
                     title="Select All on Page"
                   />
                 </TableHead>
@@ -421,16 +421,16 @@ export const PartnersPage: React.FC<PartnersPageProps> = React.memo(({
                   const globalIdx = (safePage - 1) * PARTNERS_PAGE_SIZE + idx;
                   const id = `${partner.code}-${partner.type}`;
                   return (
-                    <TableRow key={id} className={`transition-colors group ${selectedPartnerIds.has(id) ? 'bg-primary/5' : 'hover:bg-muted/40'}`}>
+                    <TableRow key={id} className={`transition-colors group border-b border-border/50 ${selectedPartnerIds.has(id) ? 'bg-primary/[0.08]' : 'even:bg-foreground/[0.014] hover:bg-muted/50'}`}>
                       <TableCell className="text-center">
                         <input
                           type="checkbox"
                           checked={selectedPartnerIds.has(id)}
                           onChange={(e) => handleSelectPartnerCheckbox(partner.code, partner.type, e.target.checked)}
-                          className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary accent-primary cursor-pointer translate-y-[2px]"
+                          className="erp-checkbox"
                         />
                       </TableCell>
-                      <TableCell className="text-muted-foreground font-mono text-xs">
+                      <TableCell className="text-muted-foreground font-mono tabular-nums text-xs">
                         {String(globalIdx + 1).padStart(2, '0')}
                       </TableCell>
 
@@ -443,7 +443,7 @@ export const PartnersPage: React.FC<PartnersPageProps> = React.memo(({
                     <TableCell>
                       <div className="flex flex-col gap-0.5">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-bold text-foreground text-xs" dir="auto">
+                          <span className="font-semibold text-foreground text-[13px]" dir="auto">
                             {partner.name}
                           </span>
                           {partner.aiPromptNotes && (

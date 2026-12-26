@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Settings2, Building2, Layers, Calendar, Store, Hash, Trash2, UserCheck, Check, Loader2, ArrowLeft } from 'lucide-react';
+import { Settings2, Building2, Layers, Calendar, Hash, Trash2, UserCheck, Check, Loader2, ArrowLeft } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -63,74 +63,64 @@ export const ControlPanel: React.FC<ControlPanelProps> = React.memo(({
   };
 
   return (
-    <Card className="p-5 border-border bg-card shadow-sm shrink-0 w-full transition-all rounded-2xl">
-      {/* Banner Header: Navigation, Title & Quick Badges */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 pb-4 mb-4 border-b border-border">
-        <div className="flex items-center gap-3">
+    <Card className="px-4 py-3.5 border-border/80 bg-card shadow-xs shrink-0 w-full rounded-2xl">
+      {/* Slim Banner Header: Back Nav, Invoice Title, Quiet Record/Store Meta & Save Indicator */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 mb-3 border-b border-border/70">
+        <div className="flex items-center gap-2.5 min-w-0">
           {onBackToDashboard && (
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
               onClick={onBackToDashboard}
-              className="h-8 px-2.5 rounded-xl text-xs font-semibold gap-1.5 text-muted-foreground hover:text-foreground"
+              className="h-7 px-2 rounded-lg text-xs font-semibold gap-1 text-muted-foreground hover:text-foreground"
               title="Back to Extracted Invoices"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>Invoices</span>
             </Button>
           )}
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-              <Settings2 className="h-4 w-4" />
+          <div className="h-4 w-px bg-border/80 hidden sm:block" />
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="h-7 w-7 rounded-lg bg-primary/12 text-primary flex items-center justify-center shrink-0">
+              <Settings2 className="h-3.5 w-3.5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold text-foreground tracking-tight">
-                  {displayTitle}
-                </h3>
-                {historyId && (
-                  <Badge variant="secondary" className="font-mono text-[10px]">
-                    Record #{historyId}
-                  </Badge>
-                )}
-                {/* Real-Time Auto-Save Indicator */}
-                {saveStatus === 'saving' && (
-                  <Badge variant="outline" className="text-muted-foreground gap-1 text-[10px] font-normal animate-pulse">
-                    <Loader2 className="w-3 h-3 animate-spin text-primary" />
-                    <span>Saving...</span>
-                  </Badge>
-                )}
-                {saveStatus === 'saved' && (
-                  <Badge variant="outline" className="text-emerald-500 border-emerald-500/20 bg-emerald-500/10 gap-1 text-[10px] font-medium">
-                    <Check className="w-3 h-3" />
-                    <span>Saved</span>
-                  </Badge>
-                )}
-              </div>
+            <div className="flex items-center gap-2 flex-wrap min-w-0">
+              <h3 className="text-sm font-bold text-foreground tracking-tight truncate" dir="auto">
+                {displayTitle}
+              </h3>
+              {historyId && (
+                <span className="text-[11px] font-mono text-muted-foreground bg-muted/70 px-2 py-0.5 rounded-md">
+                  #{historyId}
+                </span>
+              )}
+              <span className="text-[11px] font-mono text-muted-foreground/75 hidden md:inline">
+                Store 1
+              </span>
+              {/* Real-Time Auto-Save Indicator */}
+              {saveStatus === 'saving' && (
+                <Badge variant="outline" className="text-muted-foreground gap-1 text-[10px] font-normal py-0">
+                  <Loader2 className="w-2.5 h-2.5 animate-spin text-primary" />
+                  <span>Saving...</span>
+                </Badge>
+              )}
+              {saveStatus === 'saved' && (
+                <Badge variant="outline" className="text-emerald-500 border-emerald-500/20 bg-emerald-500/10 gap-1 text-[10px] font-medium py-0">
+                  <Check className="w-2.5 h-2.5" />
+                  <span>Saved</span>
+                </Badge>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Right Badges & Actions */}
-        <div className="flex items-center gap-2">
-          <Badge variant="outline" className="text-[11px] font-medium py-1 px-2.5 gap-1.5 bg-muted/40">
-            <Store className="h-3.5 w-3.5 text-primary" />
-            F_Store_ID: 1 (Fixed)
-          </Badge>
-
-          <Badge
-            variant={isOrderBill ? 'info' : 'success'}
-            className="text-[11px] font-bold py-1 px-2.5"
-          >
-            {isOrderBill ? 'Order Bill (Purchase)' : 'Selling Bill (Sales)'}
-          </Badge>
-
+        {/* Right Action */}
+        <div className="flex items-center gap-2 shrink-0">
           {onClearWorkspace && hasLineItems && (
             <Button
               variant="ghost"
               size="sm"
               onClick={onClearWorkspace}
-              className="h-7 text-xs font-semibold text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg gap-1"
+              className="h-7 text-xs font-medium text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg gap-1"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Clear</span>

@@ -275,8 +275,8 @@ function AppContent() {
           onSearchChange={setSearchQuery}
         />
 
-        {/* Scrollable Viewport */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 bg-muted/20">
+        {/* Scrollable Viewport — pure Obsidian Black / Soft Paper canvas so elevated cards lift cleanly */}
+        <main className="flex-1 overflow-y-auto p-4 sm:p-5 bg-background">
           {currentView === 'dashboard' ? (
             /* Real Invoices Dashboard with Full Table */
             <IncircleDashboard
@@ -336,7 +336,7 @@ function AppContent() {
               />
 
               {/* Line Items Data Grid Panel - Full Width */}
-              <div className="flex-1 flex flex-col h-[calc(100vh-16rem)] min-h-[480px] overflow-hidden">
+              <div className="flex-1 flex flex-col h-[calc(100vh-13.5rem)] min-h-[480px] overflow-hidden">
                 <DataGridPanel
                   lineItems={lineItems}
                   setLineItems={setLineItems}

@@ -28,6 +28,7 @@ import { Label } from '@/components/ui/label';
 import { PartnerCombobox } from '@/components/workspace/PartnerCombobox';
 import { getLastBillType } from '@/services/billTypeService';
 import { getPartnerByCode } from '@/services/partnerService';
+import { formatMoney } from '@/lib/utils';
 import type { BatchJob, BatchEnqueueOptions } from '@/hooks/useBatchQueue';
 
 export interface UploadPresetContext {
@@ -414,8 +415,8 @@ export const BatchUploadDialog: React.FC<BatchUploadDialogProps> = React.memo(({
                               {job.itemCount ?? 0} items
                             </span>
                             <span>•</span>
-                            <span className="font-mono font-semibold text-foreground">
-                              ${(job.totalAmount ?? 0).toFixed(2)}
+                            <span className="font-mono tabular-nums font-semibold text-foreground">
+                              ${formatMoney(job.totalAmount ?? 0)}
                             </span>
                             {job.detectedPartnerName && (
                               <>

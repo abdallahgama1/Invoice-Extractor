@@ -16,8 +16,8 @@ export const LoadingOverlay: React.FC<LoadingOverlayProps> = ({
   const activeModelName = getModelDisplayName(getSelectedAiModel());
 
   return (
-    <div className="fixed bottom-6 right-6 z-50 pointer-events-auto animate-in slide-in-from-bottom-5 duration-200">
-      <Card className="flex items-center gap-3.5 bg-card/95 backdrop-blur-sm border-border p-4 rounded-2xl shadow-2xl max-w-md relative overflow-hidden">
+    <div className="fixed bottom-6 right-6 z-50 pointer-events-auto">
+      <Card className="flex items-center gap-3.5 bg-popover border-border p-4 rounded-2xl shadow-2xl max-w-md relative overflow-hidden">
         <div className="relative shrink-0">
           <div className="h-10 w-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
             <BrainCircuit className="h-5 w-5 animate-pulse text-primary" />

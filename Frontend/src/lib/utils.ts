@@ -5,6 +5,17 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+const MONEY_FORMATTER = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+export function formatMoney(value: number | string | null | undefined): string {
+  const num = Number(value);
+  if (isNaN(num)) return '0.00';
+  return MONEY_FORMATTER.format(num);
+}
+
 export function normalizeArabicNumerals(val: any): string {
   if (val === null || val === undefined) return '';
   return String(val)

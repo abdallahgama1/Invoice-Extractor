@@ -221,9 +221,9 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = React.memo(({
       </div>
 
       {/* 2. Unified Directory Table Container with Integrated Toolbar */}
-      <Card className="overflow-hidden border-border bg-card shadow-sm rounded-2xl">
+      <Card className="overflow-hidden border-border/80 bg-card shadow-xs rounded-2xl">
         {/* Integrated Toolbar: Shadcn Tabs on Left + Search on Right */}
-        <div className="p-3 sm:p-4 border-b border-border flex flex-col md:flex-row md:items-center justify-between gap-3 bg-muted/30">
+        <div className="p-3 sm:p-4 border-b border-border/70 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-muted/25">
           {/* Segmented Filter Tabs with live counts */}
           <Tabs
             value={filterType}
@@ -263,7 +263,7 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = React.memo(({
                     type="checkbox"
                     checked={paginatedInvoices.length > 0 && paginatedInvoices.every(inv => selectedInvoiceIds.has(inv.id))}
                     onChange={(e) => handleSelectAll(e.target.checked)}
-                    className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary accent-primary cursor-pointer translate-y-[2px]"
+                    className="erp-checkbox"
                     title="Select All on Page"
                   />
                 </TableHead>
@@ -317,16 +317,16 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = React.memo(({
                   const invoiceTitle = inv.invoice_number ? `${partnerCompany || 'Unknown'}_${inv.invoice_number}` : `Batch #${inv.id}`;
 
                   return (
-                    <TableRow key={inv.id} className={`transition-colors group ${selectedInvoiceIds.has(inv.id) ? 'bg-primary/5' : 'hover:bg-muted/40'}`}>
+                    <TableRow key={inv.id} className={`transition-colors group border-b border-border/50 ${selectedInvoiceIds.has(inv.id) ? 'bg-primary/[0.08]' : 'even:bg-foreground/[0.014] hover:bg-muted/50'}`}>
                       <TableCell className="text-center">
                         <input
                           type="checkbox"
                           checked={selectedInvoiceIds.has(inv.id)}
                           onChange={(e) => handleSelectInvoiceCheckbox(inv.id, e.target.checked)}
-                          className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary accent-primary cursor-pointer translate-y-[2px]"
+                          className="erp-checkbox"
                         />
                       </TableCell>
-                      <TableCell className="text-muted-foreground font-mono text-xs">
+                      <TableCell className="text-muted-foreground font-mono tabular-nums text-xs">
                         {String(globalIdx + 1).padStart(2, '0')}
                       </TableCell>
                       <TableCell>
@@ -334,12 +334,13 @@ export const IncircleDashboard: React.FC<IncircleDashboardProps> = React.memo(({
                           <button
                             type="button"
                             onClick={() => onSelectInvoice(inv.id)}
-                            className="font-bold text-foreground text-left group-hover:text-primary transition-colors hover:underline cursor-pointer"
+                            dir="auto"
+                            className="text-[13px] font-semibold text-foreground text-left group-hover:text-primary transition-colors hover:underline cursor-pointer"
                           >
                             {invoiceTitle}
                           </button>
-                          <span className="text-[11px] text-muted-foreground font-mono">
-                            Record ID: #{inv.id}
+                          <span className="text-[11px] text-muted-foreground font-mono tabular-nums">
+                            #{inv.id}
                           </span>
                         </div>
                       </TableCell>
