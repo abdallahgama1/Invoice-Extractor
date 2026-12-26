@@ -175,6 +175,7 @@ export const useWorkspace = () => {
   const [uiStatus, setUiStatus] = useState<UiStatus>('idle');
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [auditNotice, setAuditNotice] = useState<string | null>(null);
   const [partnerVersion, setPartnerVersion] = useState<number>(0);
 
   // Track if metadata was just loaded from history to avoid unnecessary initial sync
@@ -396,6 +397,7 @@ export const useWorkspace = () => {
     setSaveStatus('idle');
     setUiStatus('idle');
     setErrorMessage(null);
+    setAuditNotice(null);
   };
 
   const handleFileUpload = async (files: File | File[], customNotes?: string) => {
@@ -418,8 +420,17 @@ export const useWorkspace = () => {
       setSourceImageUrl(objectUrls[0]);
 
       const model = getSelectedAiModel();
+      const autoVerify = getDefaults().autoVerifyGrandTotal !== false;
       const currentPartnerId = metadata.billType === 'SalesBills' ? metadata.custId : metadata.suppId;
-      const data = await api.extractInvoice(fileList, model, metadata.billType, currentPartnerId, historyId, notesToSend);
+      const data = await api.extractInvoice(
+        fileList,
+        model,
+        metadata.billType,
+        currentPartnerId,
+        historyId,
+        notesToSend,
+        autoVerify
+      );
 
       const newHistoryId = data.historyId || data.id || null;
 
@@ -476,6 +487,20 @@ export const useWorkspace = () => {
       }));
 
       setSaveStatus('saved');
+
+      // Surface concise intelligence feedback when auto-verification or learned aliases helped
+      const notices: string[] = [];
+      if (data.auditCorrection?.improved) {
+        notices.push(
+          `Auto-verified with ${data.auditCorrection.modelUsed} (diff reduced $${data.auditCorrection.beforeDiff} → $${data.auditCorrection.afterDiff})`
+        );
+      }
+      if (Number(data.appliedAliasCount) > 0) {
+        notices.push(
+          `Auto-applied ${data.appliedAliasCount} learned barcode ${data.appliedAliasCount === 1 ? 'alias' : 'aliases'}`
+        );
+      }
+      setAuditNotice(notices.length > 0 ? notices.join(' • ') : null);
 
       // Notify history list
       window.dispatchEvent(new CustomEvent(INVOICE_HISTORY_UPDATED_EVENT));
@@ -759,7 +784,8 @@ export const useWorkspace = () => {
       setErrorMessage(null);
 
       const model = getSelectedAiModel();
-      const data = await api.reExtractInvoice(historyId, model, notesToSend);
+      const autoVerify = getDefaults().autoVerifyGrandTotal !== false;
+      const data = await api.reExtractInvoice(historyId, model, notesToSend, autoVerify);
 
       const rawItems = data.items || data.lineItems || [];
       let formattedItems: LineItem[] = rawItems.map((item: any, idx: number) => ({
@@ -828,6 +854,8 @@ export const useWorkspace = () => {
     uiStatus,
     saveStatus,
     errorMessage,
+    auditNotice,
+    clearAuditNotice: () => setAuditNotice(null),
     handleFileUpload,
     handleReExtract,
     loadHistoryItem,

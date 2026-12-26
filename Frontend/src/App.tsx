@@ -54,6 +54,8 @@ function AppContent() {
     uiStatus,
     saveStatus,
     errorMessage,
+    auditNotice,
+    clearAuditNotice,
     handleFileUpload,
     handleReExtract,
     loadHistoryItem,
@@ -163,6 +165,21 @@ function AppContent() {
           message={getOverlayMessage()} 
           onCancel={() => setUiStatus('idle')}
         />
+      )}
+
+      {/* Audit / Learned Alias Extraction Notice */}
+      {auditNotice && (
+        <div className="fixed top-4 right-4 z-50 px-4 py-3 bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 rounded-2xl shadow-xl flex items-center justify-between gap-3 max-w-lg animate-in slide-in-from-top-2">
+          <span className="text-xs font-semibold">{auditNotice}</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={clearAuditNotice}
+            className="text-xs text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15 rounded-lg h-6 px-2"
+          >
+            OK
+          </Button>
+        </div>
       )}
 
       {/* Error Notification Toast */}
@@ -307,6 +324,7 @@ function AppContent() {
                       lineItems={lineItems}
                       setLineItems={setLineItems}
                       uiStatus={uiStatus}
+                      billType={metadata.billType}
                       invoiceGrandTotal={invoiceGrandTotal}
                       activePartner={activePartner}
                       onSavePartnerRule={savePartnerRule}

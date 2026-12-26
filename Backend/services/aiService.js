@@ -49,6 +49,7 @@ const SPREADSHEET_MAPPING_SCHEMA = {
     dataStartRow: { type: Type.INTEGER },
     dataEndRow: { type: Type.INTEGER, nullable: true },
     barcodeCol: { type: Type.INTEGER },
+    fallbackBarcodeCol: { type: Type.INTEGER, nullable: true },
     productNameCol: { type: Type.INTEGER },
     quantityCol: { type: Type.INTEGER },
     unitPriceCol: { type: Type.INTEGER },
@@ -395,19 +396,20 @@ export const detectSpreadsheetColumns = async (previewText, requestedModel = nul
     : '';
 
   const systemInstruction = `
-    You are a precision spreadsheet column detector for invoices.
-    Given a preview of row indices and cell values [Col N: value] from an invoice spreadsheet, identify the 0-based column index for each field:
-    - dataStartRow: 0-based row index where the first product line item begins (strictly after header rows).
-    - dataEndRow: 0-based row index of the last product line item (before footer summary/total rows), or null if items go to the last row.
-    - barcodeCol: 0-based column index for barcode/SKU (-1 if absent). If there are two code columns (a short internal code and a 12-14 digit EAN barcode), prefer the 12-14 digit EAN column UNLESS user instructions specify otherwise.
+    You are a precision tabular column detector for invoice spreadsheets and X-aligned digital PDFs.
+    Given a preview of row indices and cell values [Col N: value], identify the 0-based column index for each field:
+    - dataStartRow: 0-based row index where the first product line item begins (strictly after header rows; 0 if Row 0 is already a product item).
+    - dataEndRow: 0-based row index of the last product line item (before footer summary/total rows), or null if items continue to the end.
+    - barcodeCol: 0-based column index for the primary barcode/SKU (-1 if absent). If there are two code columns (a short internal supplier code and a 12-14 digit EAN barcode), choose the 12-14 digit EAN column as barcodeCol UNLESS user instructions specify otherwise.
+    - fallbackBarcodeCol: 0-based column index for a secondary/internal code column to use ONLY when barcodeCol is empty on a row (e.g. tester or display-stand rows that lack an EAN barcode), or -1 if none.
     - productNameCol: 0-based column index for product name/description (-1 if absent).
     - quantityCol: 0-based column index for quantity (-1 if absent).
-    - unitPriceCol: 0-based column index for single-unit price (-1 if absent).
+    - unitPriceCol: 0-based column index for single-unit invoice price (-1 if absent). Verify quantity × unitPrice ≈ total (ignore separate retail/consumer price columns).
     - totalCol: 0-based column index for multiplied line total where total ≈ quantity × unitPrice (-1 if absent).
-    - invoiceNumber: invoice number found in header/metadata rows, or null.
+    - invoiceNumber: short numeric/alphanumeric invoice serial ONLY from header lines (e.g. "7300007" or "INV-123" — NEVER concatenate customer/branch/supplier names), or null.
     - invoiceDate: invoice date in YYYY-MM-DD format if found, or null.
-    - invoiceGrandTotal: overall invoice grand total from footer rows if shown, or null.
-    - canParseDeterministically: set true if this is a clean columnar table where every product is on one row; set false if the layout is irregular or multi-table.
+    - invoiceGrandTotal: printed line-items subtotal (prefer the subtotal matching Σ line totals if both subtotal and post-discount/post-VAT totals appear in the footer), or null.
+    - canParseDeterministically: set true if this is a clean columnar table where every product fits on one row and qty × unitPrice ≈ total; set false if the layout is irregular, multi-table, has wrapped multi-line descriptions, or applies complex per-line discount/VAT formulas.
     ${userNotesBlock}
   `;
 
@@ -704,4 +706,151 @@ export const extractInvoiceDataBatched = async (
     invoiceGrandTotal,
     items: mergedItems,
   };
+};
+
+// ---------------------------------------------------------------------------
+// Grand Total Mismatch Auto-Escalation Self-Check (with 14% VAT & Monotonic Guards)
+// ---------------------------------------------------------------------------
+
+export const computeItemsSum = (items = []) =>
+  items.reduce((sum, it) => sum + (Number(it.quantity) || 0) * (Number(it.price) || 0), 0);
+
+/**
+ * Determines whether an AI extraction warrants a single targeted verification/escalation pass.
+ * Skips within-tolerance rounding (<= $1 or <= 0.5%) and Egyptian 14% VAT totals.
+ */
+export const shouldTriggerGrandTotalAudit = (result) => {
+  const items = Array.isArray(result?.items) ? result.items : [];
+  const grandTotal = Number(result?.invoiceGrandTotal);
+  const sumLines = computeItemsSum(items);
+
+  if (items.length === 0 || !grandTotal || isNaN(grandTotal) || grandTotal <= 0) {
+    return { shouldVerify: false, reason: 'no_grand_total', sumLines, grandTotal: null, diff: 0 };
+  }
+
+  const diff = Math.abs(sumLines - grandTotal);
+  const diffRatio = diff / grandTotal;
+
+  if (diff <= 1.0 || diffRatio <= 0.005) {
+    return { shouldVerify: false, reason: 'within_tolerance', sumLines, grandTotal, diff };
+  }
+
+  // Egyptian 14% VAT guard: if grandTotal is ~1.14 * subtotal (or subtotal * 1.14), don't waste a retry
+  const vatTotal = sumLines * 1.14;
+  if (Math.abs(vatTotal - grandTotal) / grandTotal < 0.015) {
+    return { shouldVerify: false, reason: 'likely_vat_14pct', sumLines, grandTotal, diff };
+  }
+
+  return { shouldVerify: true, reason: 'mismatch', sumLines, grandTotal, diff };
+};
+
+/**
+ * Monotonic Safety Guard: adopts candidate ONLY if it strictly reduces the discrepancy
+ * vs invoiceGrandTotal without dropping more than 20% of extracted rows.
+ */
+export const pickBetterExtraction = (previousResult, candidateResult) => {
+  const prevItems = Array.isArray(previousResult?.items) ? previousResult.items : [];
+  const candItems = Array.isArray(candidateResult?.items) ? candidateResult.items : [];
+  const prevGrand = Number(previousResult?.invoiceGrandTotal) || 0;
+  const candGrand = Number(candidateResult?.invoiceGrandTotal) || prevGrand;
+
+  const prevSum = computeItemsSum(prevItems);
+  const candSum = computeItemsSum(candItems);
+  const beforeDiff = prevGrand > 0 ? Math.abs(prevSum - prevGrand) : Infinity;
+  const afterDiff = candGrand > 0 ? Math.abs(candSum - candGrand) : Infinity;
+
+  const rowCountSane = candItems.length >= Math.max(1, Math.floor(prevItems.length * 0.8));
+  const improved = rowCountSane && afterDiff < beforeDiff - 0.01;
+
+  return {
+    improved,
+    beforeDiff: Number(beforeDiff.toFixed(2)),
+    afterDiff: Number(afterDiff.toFixed(2)),
+    winner: improved
+      ? {
+          ...candidateResult,
+          invoiceGrandTotal: candidateResult.invoiceGrandTotal ?? previousResult.invoiceGrandTotal,
+          invoiceNumber: candidateResult.invoiceNumber || previousResult.invoiceNumber,
+          invoiceDate: candidateResult.invoiceDate || previousResult.invoiceDate,
+        }
+      : previousResult,
+  };
+};
+
+/**
+ * Runs a single targeted escalation pass when an AI extraction's sum mismatches invoiceGrandTotal.
+ * Escalates Gemini Flash-Lite -> Gemini 4 Helium; never replaces a result unless the total match improves.
+ */
+export const verifyAndCorrectExtraction = async ({
+  batches,
+  previousResult,
+  requestedModel = null,
+  promptNotes = '',
+}) => {
+  const audit = shouldTriggerGrandTotalAudit(previousResult);
+  if (!audit.shouldVerify) {
+    return {
+      result: previousResult,
+      auditCorrection: {
+        triggered: false,
+        improved: false,
+        reason: audit.reason,
+      },
+    };
+  }
+
+  // Escalate lightweight Gemini Flash-Lite -> Gemini 4 Helium; otherwise re-verify with requested model
+  const activeModel = requestedModel || process.env.GEMINI_MODEL || 'gemini-flash-lite-latest';
+  const verifyModel =
+    activeModel === 'gemini-flash-lite-latest' ? 'gemini-4-helium' : activeModel;
+
+  const signedDiff = (audit.sumLines - audit.grandTotal).toFixed(2);
+  const auditPromptBlock = [
+    promptNotes ? promptNotes.trim() : '',
+    `GRAND TOTAL SELF-CHECK AUDIT: An initial pass extracted ${previousResult.items.length} items summing to ${audit.sumLines.toFixed(2)}, while the invoice prints a grand total of ${audit.grandTotal.toFixed(2)} (difference: ${signedDiff}). Carefully inspect EVERY row across the invoice to catch any skipped line item, misread quantity, or misread line total, and output the complete corrected list.`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  console.log(
+    `[AI Service] Grand Total mismatch detected (sum=${audit.sumLines.toFixed(2)} vs printed=${audit.grandTotal.toFixed(2)}, diff=${audit.diff.toFixed(2)}). Running 1-shot verification with "${verifyModel}"...`
+  );
+
+  try {
+    const candidate =
+      batches.length === 1
+        ? await extractInvoiceData(batches[0], 'image/jpeg', verifyModel, auditPromptBlock)
+        : await extractInvoiceDataBatched(batches, verifyModel, auditPromptBlock, 2);
+
+    const { improved, beforeDiff, afterDiff, winner } = pickBetterExtraction(
+      previousResult,
+      candidate
+    );
+
+    console.log(
+      `[AI Service] Audit verification ${improved ? 'IMPROVED' : 'KEPT ORIGINAL'} (beforeDiff=${beforeDiff}, afterDiff=${afterDiff}).`
+    );
+
+    return {
+      result: winner,
+      auditCorrection: {
+        triggered: true,
+        improved,
+        modelUsed: verifyModel,
+        beforeDiff,
+        afterDiff,
+      },
+    };
+  } catch (err) {
+    console.warn('[AI Service] Audit verification pass failed (keeping original):', err.message);
+    return {
+      result: previousResult,
+      auditCorrection: {
+        triggered: true,
+        improved: false,
+        modelUsed: verifyModel,
+        error: err.message,
+      },
+    };
+  }
 };

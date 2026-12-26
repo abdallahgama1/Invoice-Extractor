@@ -142,13 +142,20 @@ export const extractSpreadsheetDeterministic = async (
       : allRows.length - 1;
 
   const barcodeCol = Number.isInteger(mapping.barcodeCol) && mapping.barcodeCol >= 0 ? mapping.barcodeCol : -1;
+  const fallbackBarcodeCol =
+    Number.isInteger(mapping.fallbackBarcodeCol) && mapping.fallbackBarcodeCol >= 0
+      ? mapping.fallbackBarcodeCol
+      : -1;
   const nameCol = Number.isInteger(mapping.productNameCol) && mapping.productNameCol >= 0 ? mapping.productNameCol : -1;
   const qtyCol = Number.isInteger(mapping.quantityCol) && mapping.quantityCol >= 0 ? mapping.quantityCol : -1;
   const unitPriceCol = Number.isInteger(mapping.unitPriceCol) && mapping.unitPriceCol >= 0 ? mapping.unitPriceCol : -1;
   const totalCol = Number.isInteger(mapping.totalCol) && mapping.totalCol >= 0 ? mapping.totalCol : -1;
 
   // Must have at least barcode or product name, AND at least one numeric column (qty, unitPrice, or total)
-  if ((barcodeCol === -1 && nameCol === -1) || (qtyCol === -1 && unitPriceCol === -1 && totalCol === -1)) {
+  if (
+    (barcodeCol === -1 && fallbackBarcodeCol === -1 && nameCol === -1) ||
+    (qtyCol === -1 && unitPriceCol === -1 && totalCol === -1)
+  ) {
     return null;
   }
 
@@ -159,7 +166,9 @@ export const extractSpreadsheetDeterministic = async (
     const row = allRows[r];
     if (!Array.isArray(row)) continue;
 
-    let barcode = barcodeCol >= 0 ? parseBarcodeCell(row[barcodeCol]) : '';
+    const primaryBarcode = barcodeCol >= 0 ? parseBarcodeCell(row[barcodeCol]) : '';
+    const fallbackBarcode = fallbackBarcodeCol >= 0 ? parseBarcodeCell(row[fallbackBarcodeCol]) : '';
+    let barcode = primaryBarcode || fallbackBarcode;
     let productName = nameCol >= 0 ? formatRawCellForPreview(row[nameCol]) : '';
 
     // Skip empty rows and summary/footer rows

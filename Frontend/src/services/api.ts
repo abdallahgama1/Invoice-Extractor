@@ -22,13 +22,27 @@ export interface MasterSearchResult {
   selling_price: number;
 }
 
+export interface BarcodeAliasRecord {
+  id: number;
+  partnerId: string;
+  partnerName: string;
+  billType: 'OrderBills' | 'SalesBills';
+  sourceBarcode: string;
+  targetBarcode: string;
+  masterItemName: string;
+  masterCostPrice: number;
+  usageCount: number;
+  updatedAt?: string;
+}
+
 export const extractInvoice = async (
   files: File | File[], 
   model?: string, 
   billType?: string,
   partnerId?: string | number,
   historyId?: number | null,
-  promptNotes?: string
+  promptNotes?: string,
+  autoVerifyGrandTotal?: boolean
 ) => {
   const fileList = Array.isArray(files) ? files : [files];
   const formData = new FormData();
@@ -56,6 +70,10 @@ export const extractInvoice = async (
   if (promptNotes && promptNotes.trim()) {
     formData.append('promptNotes', promptNotes.trim());
   }
+
+  if (autoVerifyGrandTotal !== undefined) {
+    formData.append('autoVerifyGrandTotal', String(autoVerifyGrandTotal));
+  }
   
   try {
     const response = await api.post('/extract-invoice', formData, {
@@ -75,12 +93,14 @@ export const extractInvoice = async (
 export const reExtractInvoice = async (
   historyId: number,
   model?: string,
-  promptNotes?: string
+  promptNotes?: string,
+  autoVerifyGrandTotal?: boolean
 ) => {
   try {
     const response = await api.post(`/re-extract/${historyId}`, {
       model: model || undefined,
       promptNotes: promptNotes ?? '',
+      autoVerifyGrandTotal: autoVerifyGrandTotal !== undefined ? autoVerifyGrandTotal : true,
     });
     return response.data;
   } catch (error: any) {
@@ -233,6 +253,29 @@ export const resetPartnersApi = async () => {
 
 export const migrateLocalPartnersApi = async (partners: any[]) => {
   const response = await api.post('/partners/migrate-local', { partners });
+  return response.data;
+};
+
+// Learned Barcode Aliases SQLite API
+export const fetchBarcodeAliases = async (partnerId?: string): Promise<BarcodeAliasRecord[]> => {
+  const response = await api.get('/aliases', {
+    params: partnerId ? { partnerId } : undefined,
+  });
+  return response.data || [];
+};
+
+export const saveBarcodeAlias = async (payload: {
+  partnerId?: string;
+  billType?: 'OrderBills' | 'SalesBills';
+  sourceBarcode: string;
+  targetBarcode: string;
+}) => {
+  const response = await api.post('/aliases', payload);
+  return response.data;
+};
+
+export const deleteBarcodeAlias = async (id: number) => {
+  const response = await api.delete(`/aliases/${id}`);
   return response.data;
 };
 

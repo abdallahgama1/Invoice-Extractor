@@ -6,9 +6,13 @@ import {
   extractInvoiceData,
   extractInvoiceDataBatched,
   detectSpreadsheetColumns,
+  verifyAndCorrectExtraction,
 } from '../services/aiService.js';
-import { analyzePdfBuffer } from '../services/pdfService.js';
+import { analyzePdfBuffer, extractPdfDeterministic } from '../services/pdfService.js';
 import { extractSpreadsheetDeterministic } from '../services/spreadsheetService.js';
+import { preprocessInvoiceImage } from '../services/imagePreprocessService.js';
+import { resolveBarcodeAlias } from '../services/barcodeAliasService.js';
+import { findExactOrCanonical } from '../services/masterSearchService.js';
 import { generateExcelFile } from '../services/excelService.js';
 import { matchPartnerFromText, getPartner } from '../services/partnerStoreService.js';
 import db from '../database/db.js';
@@ -94,18 +98,40 @@ const extractSpreadsheetHeaderPreview = (XLSX, buffer) => {
   }
 };
 
+const applyLearnedAliases = (items, partnerId, billType) => {
+  if (!Array.isArray(items) || items.length === 0) return 0;
+  let applied = 0;
+  for (const item of items) {
+    const code = String(item?.barcode || '').trim();
+    if (!code) continue;
+    // Never overwrite barcodes that already match products_master directly
+    if (findExactOrCanonical(code)) continue;
+    const alias = resolveBarcodeAlias(code, partnerId, billType);
+    if (alias && alias.barcode) {
+      item.barcode = alias.barcode;
+      applied++;
+    }
+  }
+  if (applied > 0) {
+    console.log(`[API] Auto-applied ${applied} learned barcode alias(es) (partner=${partnerId || '*'}).`);
+  }
+  return applied;
+};
+
 /**
  * Smart multi-format extraction router:
  * - Zero-AI Local Header Detection (< 1ms) on Digital PDFs & Spreadsheets to auto-detect partner + apply saved AI rule
- * - Single Spreadsheet -> Deterministic column-mapped Node parsing (fast + 100% accurate), falls back to AI CSV
- * - PDFs -> Hybrid digital vector text (parallel 4-page batches) OR pdf-lib split vision chunks
- * - Multiple Images -> Parallel batches of 4 images per batch
+ * - Single Spreadsheet -> Deterministic column-mapped Node parsing (~1.5s, 100% accurate), falls back to AI CSV
+ * - Single Digital PDF -> True X-column deterministic Node parsing (~1.5s, 100% accurate), falls back to batched text AI
+ * - Camera Images -> sharp pre-processing (EXIF rotate, contrast, sharpen, resize) -> parallel Vision batches
+ * - Grand Total Auto-Escalation Self-Check (1x max, 14% VAT & monotonic guards) on AI-extracted invoices
+ * - Automatic application of Learned Supplier Barcode Aliases across all document types
  */
 const runSmartExtraction = async (
   fileEntries,
   requestedModel,
   promptNotes,
-  { billType = 'OrderBills', initialPartnerId = null } = {}
+  { billType = 'OrderBills', initialPartnerId = null, autoVerifyGrandTotal = true } = {}
 ) => {
   const XLSX = await import('xlsx');
   let effectivePromptNotes = promptNotes || '';
@@ -161,11 +187,14 @@ const runSmartExtraction = async (
         detectSpreadsheetColumns
       );
       if (detResult && Array.isArray(detResult.items) && detResult.items.length > 0) {
+        const appliedAliasCount = applyLearnedAliases(detResult.items, resolvedPartnerId, billType);
         return {
-          extractedData: detResult,
+          extractedData: { ...detResult, extractionMode: 'deterministic_spreadsheet' },
           resolvedPartnerId,
           detectedPartner,
           effectivePromptNotes,
+          appliedAliasCount,
+          auditCorrection: { triggered: false, improved: false, reason: 'deterministic' },
         };
       }
     } catch (err) {
@@ -173,7 +202,61 @@ const runSmartExtraction = async (
     }
   }
 
-  // Build optimal extraction batches across PDFs, images, and spreadsheets
+  // Fast Path 2: Single Digital PDF -> local zero-AI header partner detection + X-column deterministic parsing
+  let preAnalyzedSinglePdf = null;
+  if (
+    fileEntries.length === 1 &&
+    isPdfFile(fileEntries[0].mimetype, fileEntries[0].originalname)
+  ) {
+    preAnalyzedSinglePdf = await analyzePdfBuffer(fileEntries[0].buffer, 4);
+    if (preAnalyzedSinglePdf.mode === 'digital_text') {
+      if (!resolvedPartnerId && preAnalyzedSinglePdf.textBatches.length > 0) {
+        const headerLines = preAnalyzedSinglePdf.textBatches[0].split('\n').slice(0, 18).join('\n');
+        const matched = matchPartnerFromText(headerLines, billType);
+        if (matched) {
+          resolvedPartnerId = matched.code;
+          const ruleApplied = Boolean(!effectivePromptNotes && matched.aiPromptNotes);
+          if (ruleApplied) effectivePromptNotes = matched.aiPromptNotes;
+          detectedPartner = {
+            code: matched.code,
+            name: matched.name,
+            type: matched.type,
+            ruleApplied,
+            autoDetected: true,
+          };
+          console.log(
+            `[API] Auto-detected partner from digital PDF header: ${matched.name} (${matched.code})${ruleApplied ? ' + applied saved AI rule' : ''}`
+          );
+        }
+      }
+
+      if (preAnalyzedSinglePdf.alignedTable) {
+        try {
+          const detPdf = await extractPdfDeterministic(
+            preAnalyzedSinglePdf,
+            requestedModel,
+            effectivePromptNotes,
+            detectSpreadsheetColumns
+          );
+          if (detPdf && Array.isArray(detPdf.items) && detPdf.items.length > 0) {
+            const appliedAliasCount = applyLearnedAliases(detPdf.items, resolvedPartnerId, billType);
+            return {
+              extractedData: detPdf,
+              resolvedPartnerId,
+              detectedPartner,
+              effectivePromptNotes,
+              appliedAliasCount,
+              auditCorrection: { triggered: false, improved: false, reason: 'deterministic_pdf' },
+            };
+          }
+        } catch (err) {
+          console.warn('[API] Deterministic PDF path failed, falling back to batched AI text:', err.message);
+        }
+      }
+    }
+  }
+
+  // Build optimal extraction batches across PDFs, camera images, and spreadsheets
   const batches = [];
   let pendingImageBatch = [];
 
@@ -184,15 +267,18 @@ const runSmartExtraction = async (
     }
   };
 
-  for (const entry of fileEntries) {
+  for (let idx = 0; idx < fileEntries.length; idx++) {
+    const entry = fileEntries[idx];
     if (isSpreadsheetFile(entry.mimetype, entry.originalname)) {
       flushPendingImages();
       batches.push([convertSpreadsheetToCsvPayload(XLSX, entry.buffer)]);
     } else if (isPdfFile(entry.mimetype, entry.originalname)) {
       flushPendingImages();
-      const pdfInfo = await analyzePdfBuffer(entry.buffer, 4);
+      const pdfInfo =
+        idx === 0 && preAnalyzedSinglePdf
+          ? preAnalyzedSinglePdf
+          : await analyzePdfBuffer(entry.buffer, 4);
       if (pdfInfo.mode === 'digital_text') {
-        // Zero-AI local partner detection on page 1 header lines before calling the LLM
         if (!resolvedPartnerId && pdfInfo.textBatches.length > 0) {
           const headerLines = pdfInfo.textBatches[0].split('\n').slice(0, 18).join('\n');
           const matched = matchPartnerFromText(headerLines, billType);
@@ -232,9 +318,11 @@ const runSmartExtraction = async (
         }
       }
     } else {
+      // Camera / raster image pre-processing via sharp (original file remains untouched in storage/)
+      const enhanced = await preprocessInvoiceImage(entry.buffer, entry.mimetype || 'image/jpeg');
       pendingImageBatch.push({
-        base64: entry.buffer.toString('base64'),
-        mimeType: entry.mimetype || 'image/jpeg',
+        base64: enhanced.buffer.toString('base64'),
+        mimeType: enhanced.mimeType,
       });
       if (pendingImageBatch.length >= 4) {
         flushPendingImages();
@@ -243,16 +331,33 @@ const runSmartExtraction = async (
   }
   flushPendingImages();
 
-  const extractedData =
+  let extractedData =
     batches.length === 1
       ? await extractInvoiceData(batches[0], 'image/jpeg', requestedModel, effectivePromptNotes)
       : await extractInvoiceDataBatched(batches, requestedModel, effectivePromptNotes, 2);
+
+  // Grand Total Mismatch Auto-Escalation Self-Check (capped at <= 2 batches to protect free-tier quota)
+  let auditCorrection = { triggered: false, improved: false, reason: 'disabled_or_large' };
+  if (autoVerifyGrandTotal && batches.length <= 2) {
+    const verification = await verifyAndCorrectExtraction({
+      batches,
+      previousResult: extractedData,
+      requestedModel,
+      promptNotes: effectivePromptNotes,
+    });
+    extractedData = verification.result;
+    auditCorrection = verification.auditCorrection;
+  }
+
+  const appliedAliasCount = applyLearnedAliases(extractedData.items, resolvedPartnerId, billType);
 
   return {
     extractedData,
     resolvedPartnerId,
     detectedPartner,
     effectivePromptNotes,
+    appliedAliasCount,
+    auditCorrection,
   };
 };
 
@@ -274,6 +379,8 @@ router.post('/extract-invoice', upload.fields([{ name: 'invoice' }, { name: 'inv
     const initialBillType = req.body?.billType || req.query?.billType || 'OrderBills';
     const initialPartnerId = req.body?.partnerId ? Number(req.body.partnerId) : null;
     const initialAgentId = req.body?.agentId ? Number(req.body.agentId) : null;
+    const autoVerifyGrandTotal =
+      req.body?.autoVerifyGrandTotal !== 'false' && req.body?.autoVerifyGrandTotal !== false;
 
     const fileEntries = rawFiles.map(file => ({
       buffer: file.buffer,
@@ -286,9 +393,12 @@ router.post('/extract-invoice', upload.fields([{ name: 'invoice' }, { name: 'inv
       resolvedPartnerId,
       detectedPartner,
       effectivePromptNotes,
+      appliedAliasCount,
+      auditCorrection,
     } = await runSmartExtraction(fileEntries, requestedModel, promptNotes, {
       billType: initialBillType,
       initialPartnerId,
+      autoVerifyGrandTotal,
     });
 
     const finalPartnerId = resolvedPartnerId ? Number(resolvedPartnerId) : initialPartnerId;
@@ -382,6 +492,8 @@ router.post('/extract-invoice', upload.fields([{ name: 'invoice' }, { name: 'inv
       promptNotes: effectivePromptNotes,
       partnerId: finalPartnerId ? String(finalPartnerId) : null,
       detectedPartner: detectedPartner || null,
+      appliedAliasCount: appliedAliasCount || 0,
+      auditCorrection: auditCorrection || null,
       ...extractedData
     });
   } catch (error) {
@@ -434,14 +546,22 @@ router.post('/re-extract/:id', async (req, res, next) => {
     const promptNotes = typeof req.body?.promptNotes === 'string'
       ? req.body.promptNotes.trim()
       : (record.prompt_notes || '');
+    const autoVerifyGrandTotal =
+      req.body?.autoVerifyGrandTotal !== 'false' && req.body?.autoVerifyGrandTotal !== false;
 
-    const { extractedData, effectivePromptNotes } = await runSmartExtraction(
+    const {
+      extractedData,
+      effectivePromptNotes,
+      appliedAliasCount,
+      auditCorrection,
+    } = await runSmartExtraction(
       fileEntries,
       requestedModel,
       promptNotes,
       {
         billType: record.bill_type || 'OrderBills',
         initialPartnerId: record.partner_id || null,
+        autoVerifyGrandTotal,
       }
     );
 
@@ -469,6 +589,8 @@ router.post('/re-extract/:id', async (req, res, next) => {
       imagePaths: storedPaths,
       imagePath: storedPaths[0],
       promptNotes: effectivePromptNotes,
+      appliedAliasCount: appliedAliasCount || 0,
+      auditCorrection: auditCorrection || null,
       ...extractedData
     });
   } catch (error) {

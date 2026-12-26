@@ -7,10 +7,10 @@ A full-stack application for high-accuracy, high-speed invoice data extraction u
 ## Key Features
 
 ### Smart Multi-Format Extraction Pipeline
-- **Deterministic Spreadsheets (`.xlsx`, `.xls`, `.csv`):** AI inspects only a compact preview to map column indices (honoring any custom prompt notes), then Node parses every row deterministically with SheetJS (`raw: true` — zero dropped rows and zero scientific notation on 13-digit EAN barcodes).
-- **Hybrid Digital & Scanned PDFs:** Extracts layout-aligned `(x, y)` vector text from digital PDFs with a quality gate (3×–5× faster with near-zero digit typos) and automatically splits scanned or custom-font PDFs into parallel 4-page vision chunks via `pdf-lib`.
-- **Multi-Photo Batching:** Automatically batches multi-page camera uploads with `MEDIA_RESOLUTION_HIGH` and bounded parallel execution.
-- **Grand Total Auto-Audit:** Captures the printed invoice footer total alongside extracted rows and compares `Σ(line totals)` against the printed grand total right in the workspace summary bar.
+- **Deterministic Spreadsheets (`.xlsx`, `.xls`, `.csv`):** AI inspects only a compact preview to map column indices (including optional `fallbackBarcodeCol` and custom prompt notes), then Node parses every row deterministically with SheetJS (`raw: true` — zero dropped rows and zero scientific notation on 13-digit EAN barcodes).
+- **Deterministic X-Column Digital PDFs & Parallel Vision PDFs:** Projects `pdfjs-dist` `(x, y, width)` coordinates onto an aligned column grid across all pages—sending only a compact preview to AI once and parsing all pages/rows deterministically in Node (`~2–3s` for 14-page / 263-item bills with automatic fallback to batched digital-text AI on wrapped/complex discount tables, and `pdf-lib` 4-page parallel Vision chunking on scanned PDFs).
+- **Camera Photo Pre-Processing (`sharp`) & Multi-Photo Batching:** Automatically fixes EXIF orientation, normalizes low-light contrast, sharpens text/barcode digits, and caps oversized photos to `2200px` before sending to Vision (`MEDIA_RESOLUTION_HIGH`), while archiving original untouched uploads in `Backend/storage/`.
+- **Grand Total Auto-Audit & Auto-Escalation Self-Check:** Captures the printed invoice footer total, compares `Σ(line totals)` in the summary bar, and automatically runs a single escalated verification pass (e.g. `Gemini Flash-Lite` → `Gemini 4 Helium`, skipping rounding and Egyptian 14% VAT differences) that is accepted **only** if it strictly reduces the discrepancy.
 
 ### Multi-Provider AI Models & Custom Rules
 - **Google Gemini & Gemma 4:** `gemini-flash-lite-latest` (Recommended Default), `gemini-4-helium`, `gemini-flash-latest`, `gemini-4-hydrogen`, `gemma-4-26b-a4b-it`
@@ -21,14 +21,14 @@ A full-stack application for high-accuracy, high-speed invoice data extraction u
 
 ### Master Product Intelligence & Fast Review Workspace
 - **In-Memory 46k+ Product Index (`masterSearchService.js`):** Sub-millisecond exact, leading-zero, hyphen-stripped, and RTL local accessory (`8-BR-6` / `7-BT-1`) resolution, plus pigeonhole half-barcode Levenshtein (≤ 2) and Arabic/English token matching.
-- **1-Click `Fix?` Fuzzy Suggestions + Full Catalog Search:** Red **`Missing`** rows surface clickable 1-click suggestions (`1-digit typo`, `2-digit typo`, `Name match`) and a live **Search Master Product Catalog** dialog across all products.
+- **1-Click `Fix?` Fuzzy Suggestions + Full Catalog Search + Learned Barcode Aliases:** Red **`Missing`** rows surface clickable 1-click suggestions (`1-digit typo`, `2-digit typo`, `Name match`) and a live **Search Master Product Catalog** dialog across all products. Every fix is automatically learned per supplier in SQLite (`barcode_aliases`, with 1-click Undo and full management in **Default Values**) and auto-applied on future invoices.
 - **Missing-Only & Price-Alerts Grid Filters:** Toggle directly from the toolbar to review only missing barcodes or supplier price hikes/drops exceeding your configurable **Price Variance Alert Threshold** (default `±5%` in **Default Values**).
 - **Lag-Free Large Grid:** `React.memo` row rendering and persisted-field signature auto-save diffing keep 250+ row invoices instant to edit.
 - **Background Batch Upload Queue:** Upload multiple separate supplier invoices from the Dashboard and process them sequentially in the background with live progress, retry controls, and instant click-to-open review.
 
 ### ERP-Ready Excel Export & Persistent SQLite Storage
 - Generates `OrderBills.xlsx` (Purchase Orders) or `SalesBills.xlsx` (Sales Invoices) plus an `extracted invoice` audit sheet highlighting unrecognized items in red.
-- SQLite (`Backend/database.sqlite`) persists `invoice_history`, `products_master`, and `partners` (with automatic migration from legacy browser storage).
+- SQLite (`Backend/database.sqlite`) persists `invoice_history`, `products_master`, `partners`, and `barcode_aliases` (with automatic migration from legacy browser storage).
 
 ---
 
@@ -72,6 +72,6 @@ Double-click **`Stop Invoice Extractor.bat`** to cleanly terminate the backgroun
 | :--- | :--- | :--- |
 | **Frontend** | React + TypeScript + Vite + Tailwind CSS | Built into `Frontend/dist` and served by Express |
 | **Backend** | Node.js + Express | Unified server on port `11440` (`Backend/server.js`) |
-| **Database** | SQLite (`better-sqlite3`) | Stores `invoice_history`, `products_master`, and `partners` |
-| **PDF & Sheets** | `pdfjs-dist`, `pdf-lib`, `xlsx` (SheetJS), `exceljs` | Hybrid digital/vision PDF parsing, deterministic sheet parsing, and formatted ERP `.xlsx` export |
+| **Database** | SQLite (`better-sqlite3`) | Stores `invoice_history`, `products_master`, `partners`, and `barcode_aliases` |
+| **PDF, Images & Sheets** | `pdfjs-dist`, `pdf-lib`, `sharp`, `xlsx` (SheetJS), `exceljs` | X-column deterministic PDFs, `sharp` photo cleanup, deterministic sheet parsing, and formatted ERP `.xlsx` export |
 | **AI SDK** | `@google/genai` + OpenAI-compatible HTTP | Strict Gemini `responseSchema`, Gemma 4, OpenRouter, and Z.AI |

@@ -7,12 +7,15 @@ import apiRoutes from './routes/api.js';
 import historyRoutes from './routes/history.js';
 import productsRoutes from './routes/products.js';
 import partnersRoutes from './routes/partners.js';
+import aliasesRoutes from './routes/aliases.js';
 import { initDB } from './database/db.js';
 import { seedPartnersIfEmpty } from './services/partnerStoreService.js';
+import { loadAliases } from './services/barcodeAliasService.js';
 
-// Initialize DB & seed default ERP partners
+// Initialize DB, seed default ERP partners, and load learned barcode aliases
 initDB();
 seedPartnersIfEmpty();
+loadAliases();
 
 const app = express();
 const PORT = process.env.PORT || 11440;
@@ -29,6 +32,7 @@ app.use('/api', apiRoutes);
 app.use('/api/history', historyRoutes);
 app.use('/api/products', productsRoutes);
 app.use('/api/partners', partnersRoutes);
+app.use('/api/aliases', aliasesRoutes);
 
 // Serve Frontend Build
 const frontendDistPath = path.join(__dirname, '../Frontend/dist');

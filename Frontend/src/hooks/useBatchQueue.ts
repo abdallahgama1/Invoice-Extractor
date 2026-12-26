@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useMemo } from 'react';
 import * as api from '@/services/api';
 import { getSelectedAiModel } from '@/services/aiModelService';
 import { getPartnerByCode } from '@/services/partnerService';
+import { getDefaults } from '@/services/defaultsService';
 import { INVOICE_HISTORY_UPDATED_EVENT } from '@/hooks/useWorkspace';
 
 export interface BatchJob {
@@ -63,13 +64,15 @@ export const useBatchQueue = () => {
         const startedAt = performance.now();
         try {
           const model = getSelectedAiModel();
+          const autoVerify = getDefaults().autoVerifyGrandTotal !== false;
           const data = await api.extractInvoice(
             [nextJob.file],
             model,
             nextJob.billType,
             nextJob.partnerId || undefined,
             null,
-            nextJob.promptNotes || undefined
+            nextJob.promptNotes || undefined,
+            autoVerify
           );
 
           const items = Array.isArray(data?.items) ? data.items : [];

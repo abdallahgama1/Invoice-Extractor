@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -14,7 +14,12 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import type { LineItem, ActivePartnerInfo } from '@/hooks/useWorkspace';
-import type { MasterSuggestion, MasterSearchResult } from '@/services/api';
+import {
+  saveBarcodeAlias,
+  deleteBarcodeAlias,
+  type MasterSuggestion,
+  type MasterSearchResult,
+} from '@/services/api';
 import { getDefaults, DEFAULTS_UPDATED_EVENT } from '@/services/defaultsService';
 import {
   Plus,
@@ -282,6 +287,7 @@ interface DataGridPanelProps {
   lineItems: LineItem[];
   setLineItems: React.Dispatch<React.SetStateAction<LineItem[]>>;
   uiStatus: string;
+  billType?: 'OrderBills' | 'SalesBills';
   invoiceGrandTotal?: number | null;
   activePartner?: ActivePartnerInfo | null;
   onSavePartnerRule?: (notes: string) => void;
@@ -301,6 +307,7 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
   lineItems, 
   setLineItems, 
   uiStatus, 
+  billType = 'OrderBills',
   invoiceGrandTotal = null,
   activePartner = null,
   onSavePartnerRule,
@@ -316,6 +323,10 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
   onRevalidateMaster,
 }) => {
   const disabled = uiStatus !== 'idle';
+  const lineItemsRef = useRef<LineItem[]>(lineItems);
+  useEffect(() => {
+    lineItemsRef.current = lineItems;
+  }, [lineItems]);
 
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
   const [gridFilter, setGridFilter] = useState<'all' | 'missing' | 'price-alerts'>('all');
@@ -327,6 +338,18 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
     initialQuery: string;
     rowLabel: string;
   } | null>(null);
+  const [learnedToast, setLearnedToast] = useState<{
+    aliasId: number;
+    source: string;
+    target: string;
+    scope: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!learnedToast) return;
+    const t = setTimeout(() => setLearnedToast(null), 7000);
+    return () => clearTimeout(t);
+  }, [learnedToast]);
 
   useEffect(() => {
     const handleDefaultsUpdated = () => {
@@ -357,6 +380,7 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
   }, [setLineItems]);
 
   const handleApplySuggestion = useCallback((index: number, suggestion: MasterSuggestion) => {
+    const oldBarcode = (lineItemsRef.current[index]?.barcode || '').trim();
     setLineItems(prev => {
       const newItems = [...prev];
       const current = newItems[index];
@@ -372,7 +396,46 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
       };
       return newItems;
     });
-  }, [setLineItems]);
+
+    // Automatically learn recurring supplier barcode alias for future invoices
+    const cleanTarget = (suggestion.barcode || '').trim();
+    if (
+      oldBarcode.length >= 2 &&
+      cleanTarget &&
+      oldBarcode.toUpperCase() !== cleanTarget.toUpperCase()
+    ) {
+      const partnerCode = activePartner?.code || '*';
+      const scopeLabel = activePartner ? activePartner.name : 'Global';
+      saveBarcodeAlias({
+        partnerId: partnerCode,
+        billType,
+        sourceBarcode: oldBarcode,
+        targetBarcode: cleanTarget,
+      })
+        .then((res) => {
+          if (res?.alias?.id) {
+            setLearnedToast({
+              aliasId: res.alias.id,
+              source: oldBarcode,
+              target: cleanTarget,
+              scope: scopeLabel,
+            });
+          }
+        })
+        .catch((err) => console.warn('Failed to save learned barcode alias:', err));
+    }
+  }, [setLineItems, activePartner, billType]);
+
+  const handleUndoLearnedAlias = async () => {
+    if (!learnedToast) return;
+    const id = learnedToast.aliasId;
+    setLearnedToast(null);
+    try {
+      await deleteBarcodeAlias(id);
+    } catch (err) {
+      console.warn('Failed to undo learned alias:', err);
+    }
+  };
 
   const handleOpenMasterSearch = useCallback((index: number, item: LineItem) => {
     const initialQuery = (item.product_name || item.barcode || '').trim();
@@ -916,6 +979,38 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = ({
           </div>
         </DialogContent>
       </Dialog>
+      {/* Non-intrusive Learned Barcode Alias Toast with 1-Click Undo */}
+      {learnedToast && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-card border border-primary/30 shadow-xl animate-in slide-in-from-bottom-2">
+          <Sparkles className="h-4 w-4 text-primary shrink-0" />
+          <div className="text-xs text-foreground">
+            <span className="font-semibold">Learned alias</span>{' '}
+            <span className="font-mono text-muted-foreground">{learnedToast.source}</span>
+            <span className="mx-1.5 text-muted-foreground">→</span>
+            <span className="font-mono font-bold text-primary">{learnedToast.target}</span>
+            <span className="ml-1.5 text-[11px] text-muted-foreground" dir="auto">
+              ({learnedToast.scope})
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleUndoLearnedAlias}
+            className="h-6 px-2 text-[11px] font-semibold rounded-lg"
+          >
+            Undo
+          </Button>
+          <button
+            type="button"
+            onClick={() => setLearnedToast(null)}
+            className="text-muted-foreground hover:text-foreground cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Full Master Product Catalog Search Picker */}
       <MasterSearchDialog
         open={masterSearchTarget !== null}

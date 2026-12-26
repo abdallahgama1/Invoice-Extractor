@@ -6,6 +6,7 @@ export interface InvoiceDefaults {
   storeId: string;
   defaultBillType: BillType;
   priceVarianceThresholdPct: number;
+  autoVerifyGrandTotal: boolean;
 }
 
 const DEFAULTS_STORAGE_KEY = 'invoice_extractor_defaults_v1';
@@ -17,6 +18,7 @@ const FACTORY_DEFAULTS: InvoiceDefaults = {
   storeId: '1',
   defaultBillType: 'OrderBills',
   priceVarianceThresholdPct: 5,
+  autoVerifyGrandTotal: true,
 };
 
 export const getDefaults = (): InvoiceDefaults => {

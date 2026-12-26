@@ -63,6 +63,21 @@ export const initDB = () => {
   `;
   db.exec(createPartnersTableQuery);
 
+  const createAliasesTableQuery = `
+    CREATE TABLE IF NOT EXISTS barcode_aliases (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      partner_id TEXT NOT NULL DEFAULT '*',
+      bill_type TEXT NOT NULL DEFAULT 'OrderBills',
+      source_barcode TEXT NOT NULL,
+      target_barcode TEXT NOT NULL,
+      usage_count INTEGER DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(partner_id, bill_type, source_barcode)
+    )
+  `;
+  db.exec(createAliasesTableQuery);
+
   // Migration: add f_date and prompt_notes columns if they don't exist (for existing databases)
   try {
     const columns = db.pragma('table_info(invoice_history)');
