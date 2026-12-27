@@ -37,7 +37,7 @@ import {
 } from 'lucide-react';
 import { ImagePanel } from '@/components/workspace/ImagePanel';
 import { MasterSearchDialog } from '@/components/workspace/MasterSearchDialog';
-import { normalizeArabicNumerals, normalizeLocalBarcode, formatMoney } from '@/lib/utils';
+import { normalizeArabicNumerals, normalizeLocalBarcode, formatMoney, formatUnitPrice } from '@/lib/utils';
 
 const ROW_HEIGHT = 50;
 const VIRTUAL_OVERSCAN = 10;
@@ -66,6 +66,7 @@ interface LineItemRowProps {
   isSelected: boolean;
   disabled: boolean;
   priceVarianceThresholdPct: number;
+  priceDecimals: number;
   onSelectRow: (index: number, checked: boolean) => void;
   onCellChange: (index: number, field: keyof LineItem, value: string) => void;
   onGridKeyDown: (e: React.KeyboardEvent<HTMLInputElement>, visibleIdx: number, col: EditableGridCol) => void;
@@ -81,6 +82,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
   isSelected,
   disabled,
   priceVarianceThresholdPct,
+  priceDecimals,
   onSelectRow,
   onCellChange,
   onGridKeyDown,
@@ -88,6 +90,8 @@ const LineItemRow = React.memo<LineItemRowProps>(({
   onOpenFixMenu,
   onOpenMasterSearch,
 }) => {
+  const [isEditingPrice, setIsEditingPrice] = useState(false);
+  const [draftPrice, setDraftPrice] = useState('');
   const lineTotal = (Number(item.quantity) || 0) * (Number(item.price) || 0);
   const isNotFound = item.masterFound === false;
   const suggestions = item.masterSuggestions;
@@ -221,11 +225,22 @@ const LineItemRow = React.memo<LineItemRowProps>(({
           <Input
             data-grid-row={visibleIdx}
             data-grid-col="price"
-            type="number"
-            step="0.01"
-            min="0"
-            value={item.price}
-            onChange={(e) => onCellChange(index, 'price', e.target.value)}
+            type="text"
+            inputMode="decimal"
+            value={isEditingPrice ? draftPrice : formatUnitPrice(item.price, priceDecimals)}
+            onFocus={(e) => {
+              const raw = Number(item.price);
+              setDraftPrice(!isNaN(raw) && raw !== 0 ? String(raw) : '');
+              setIsEditingPrice(true);
+              const input = e.currentTarget;
+              requestAnimationFrame(() => input.select());
+            }}
+            onChange={(e) => {
+              const rawVal = e.target.value;
+              setDraftPrice(rawVal);
+              onCellChange(index, 'price', rawVal);
+            }}
+            onBlur={() => setIsEditingPrice(false)}
             onKeyDown={(e) => onGridKeyDown(e, visibleIdx, 'price')}
             disabled={disabled}
             className="h-8 w-28 px-2 text-right no-spinner bg-transparent border-transparent hover:border-border/80 focus:bg-background focus:border-ring text-[13px] font-mono tabular-nums font-medium text-foreground rounded-lg shadow-none"
@@ -424,7 +439,7 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
       const item = { ...newItems[index] };
 
       if (field === 'price' || field === 'quantity') {
-        const normalized = normalizeArabicNumerals(value);
+        const normalized = normalizeArabicNumerals(value).replace(/,/g, '');
         const num = parseFloat(normalized);
         (item as any)[field] = isNaN(num) ? 0 : num;
       } else if (field === 'barcode') {
@@ -598,6 +613,23 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
     ? sourceImageUrls
     : (sourceImageUrl ? [sourceImageUrl] : []);
   const hasImages = images.length > 0;
+
+  // Uniform decimal places per invoice (2 normally; 3 or 4 when invoice has higher-precision prices)
+  const priceDecimals = useMemo(() => {
+    let maxDec = 2;
+    for (const item of lineItems) {
+      const n = Number(item.price);
+      if (!Number.isFinite(n)) continue;
+      const fixed = n.toFixed(4).replace(/0+$/, '');
+      const dotIdx = fixed.indexOf('.');
+      if (dotIdx !== -1) {
+        const decLen = fixed.length - dotIdx - 1;
+        if (decLen > maxDec) maxDec = decLen;
+        if (maxDec === 4) break;
+      }
+    }
+    return maxDec;
+  }, [lineItems]);
 
   // Calculate totals, missing master items, and supplier price alerts
   const { totalQuantity, totalAmount, notFoundCount, priceAlertCount } = useMemo(() => {
@@ -970,6 +1002,7 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
                       isSelected={selectedIndices.has(originalIndex)}
                       disabled={disabled}
                       priceVarianceThresholdPct={priceVarianceThresholdPct}
+                      priceDecimals={priceDecimals}
                       onSelectRow={handleSelectRow}
                       onCellChange={handleCellChange}
                       onGridKeyDown={handleGridKeyDown}

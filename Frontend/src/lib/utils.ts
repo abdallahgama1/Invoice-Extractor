@@ -10,10 +10,23 @@ const MONEY_FORMATTER = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 2,
 });
 
+const PRICE_FORMATTERS: Record<number, Intl.NumberFormat> = {
+  2: new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+  3: new Intl.NumberFormat('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 }),
+  4: new Intl.NumberFormat('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 }),
+};
+
 export function formatMoney(value: number | string | null | undefined): string {
   const num = Number(value);
   if (isNaN(num)) return '0.00';
   return MONEY_FORMATTER.format(num);
+}
+
+export function formatUnitPrice(value: number | string | null | undefined, decimals = 2): string {
+  const num = Number(value);
+  if (isNaN(num)) return (0).toFixed(Math.min(4, Math.max(2, decimals)));
+  const d = Math.min(4, Math.max(2, decimals));
+  return (PRICE_FORMATTERS[d] || PRICE_FORMATTERS[2]).format(num);
 }
 
 export function normalizeArabicNumerals(val: any): string {
