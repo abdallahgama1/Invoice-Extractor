@@ -134,7 +134,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
             onKeyDown={(e) => onGridKeyDown(e, visibleIdx, 'barcode')}
             disabled={disabled}
             placeholder="Barcode..."
-            className={`h-8 bg-transparent border-transparent hover:border-border/80 focus:bg-background focus:border-ring text-[13px] font-mono tabular-nums font-medium placeholder:text-muted-foreground/40 rounded-lg shadow-none ${
+            className={`h-8 px-2 bg-transparent border-transparent hover:border-border/80 focus:bg-background focus:border-ring text-[13px] font-mono tabular-nums font-medium placeholder:text-muted-foreground/40 rounded-lg shadow-none ${
               isNotFound ? 'text-rose-500 dark:text-rose-400 font-semibold' : 'text-foreground'
             }`}
           />
@@ -183,7 +183,7 @@ const LineItemRow = React.memo<LineItemRowProps>(({
           disabled={disabled}
           dir="auto"
           placeholder="Item description..."
-          className="h-8 bg-transparent border-transparent hover:border-border/80 focus:bg-background focus:border-ring text-[13px] font-medium text-foreground placeholder:text-muted-foreground/40 rounded-lg shadow-none"
+          className="h-8 px-2 bg-transparent border-transparent hover:border-border/80 focus:bg-background focus:border-ring text-[13px] font-medium text-foreground placeholder:text-muted-foreground/40 rounded-lg shadow-none"
         />
       </TableCell>
 
@@ -897,8 +897,8 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
                 />
               </TableHead>
               <TableHead className="w-[46px] text-center text-[11px] font-bold text-muted-foreground uppercase tracking-wider">#</TableHead>
-              <TableHead className={`${barcodeColClass} whitespace-nowrap text-[11px] font-bold text-muted-foreground uppercase tracking-wider`}>Barcode / SKU</TableHead>
-              <TableHead className="min-w-[180px] text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Product Description</TableHead>
+              <TableHead className={`${barcodeColClass} pl-4 whitespace-nowrap text-[11px] font-bold text-muted-foreground uppercase tracking-wider`}>Barcode / SKU</TableHead>
+              <TableHead className="min-w-[180px] pl-4 text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Product Description</TableHead>
               <TableHead className="w-[82px] text-right pr-4 whitespace-nowrap text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Qty</TableHead>
               <TableHead className="w-[155px] text-right pr-4 whitespace-nowrap text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Price</TableHead>
               <TableHead className="w-[118px] text-right pr-4 whitespace-nowrap text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Total</TableHead>

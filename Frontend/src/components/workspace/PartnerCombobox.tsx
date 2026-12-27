@@ -112,6 +112,12 @@ export const PartnerCombobox: React.FC<PartnerComboboxProps> = ({
   };
 
   const labelType = type === 'supplier' ? 'Supplier' : type === 'customer' ? 'Customer' : 'Agent';
+  const displayPartnerName = selectedPartner
+    ? selectedPartner.name.replace(
+        new RegExp(`\\s*\\(${selectedPartner.code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)\\s*$`),
+        ''
+      )
+    : `Custom Code: ${value}`;
 
   return (
     <div ref={containerRef} className={`relative w-full ${className}`}>
@@ -128,8 +134,8 @@ export const PartnerCombobox: React.FC<PartnerComboboxProps> = ({
               <Badge variant="outline" className="font-mono font-bold text-primary bg-primary/10 px-1.5 py-0 text-[11px] shrink-0 border-primary/20">
                 {value}
               </Badge>
-              <span className="truncate text-foreground font-semibold" title={selectedPartner?.name || value}>
-                {selectedPartner ? selectedPartner.name : `Custom Code: ${value}`}
+              <span className="truncate text-foreground font-semibold" dir="auto" title={selectedPartner?.name || value}>
+                {displayPartnerName}
               </span>
             </>
           ) : (
