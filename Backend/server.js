@@ -9,6 +9,7 @@ import productsRoutes from './routes/products.js';
 import partnersRoutes from './routes/partners.js';
 import aliasesRoutes from './routes/aliases.js';
 import backupsRoutes from './routes/backups.js';
+import reportsRoutes from './routes/reports.js';
 import { initDB } from './database/db.js';
 import { seedPartnersIfEmpty } from './services/partnerStoreService.js';
 import { loadAliases } from './services/barcodeAliasService.js';
@@ -37,6 +38,7 @@ app.use('/api/products', productsRoutes);
 app.use('/api/partners', partnersRoutes);
 app.use('/api/aliases', aliasesRoutes);
 app.use('/api/backups', backupsRoutes);
+app.use('/api/reports', reportsRoutes);
 
 // Serve Frontend Build
 const frontendDistPath = path.join(__dirname, '../Frontend/dist');

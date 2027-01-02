@@ -15,6 +15,7 @@ const SEARCH_PLACEHOLDERS: Record<Exclude<NavView, 'defaults'>, string> = {
   dashboard: 'Search invoices by number, date, or partner...',
   workspace: 'Filter line items by barcode or product name...',
   partners: 'Search partners by code, name, or phone...',
+  reports: 'Filter suppliers, branches, or price-hike SKUs...',
 };
 
 export const IncircleHeader: React.FC<IncircleHeaderProps> = React.memo(({

@@ -65,7 +65,9 @@ export const initDB = () => {
       sub_category TEXT,
       packing_unit TEXT,
       cost_price REAL,
-      selling_price REAL
+      selling_price REAL,
+      is_manual INTEGER DEFAULT 0,
+      added_at DATETIME
     )
   `;
   db.exec(createProductsTableQuery);
@@ -151,6 +153,21 @@ export const initDB = () => {
     }
   } catch (e) {
     console.error('Migration error (invoice_history):', e);
+  }
+
+  // Migration: add is_manual and added_at columns to products_master so quick-added SKUs survive ERP uploads
+  try {
+    const prodCols = db.pragma('table_info(products_master)');
+    if (!prodCols.some(col => col.name === 'is_manual')) {
+      db.exec(`ALTER TABLE products_master ADD COLUMN is_manual INTEGER DEFAULT 0`);
+      console.log('Migration: Added is_manual column to products_master.');
+    }
+    if (!prodCols.some(col => col.name === 'added_at')) {
+      db.exec(`ALTER TABLE products_master ADD COLUMN added_at DATETIME`);
+      console.log('Migration: Added added_at column to products_master.');
+    }
+  } catch (e) {
+    console.error('Migration error (products_master):', e);
   }
   
   // Clean up legacy mock data and normalize null bill_types

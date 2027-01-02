@@ -1,6 +1,7 @@
 import express from 'express';
 import multer from 'multer';
 import * as XLSX from 'xlsx';
+import ExcelJS from 'exceljs';
 import db from '../database/db.js';
 import {
   normalizeArabicNumerals,
@@ -20,8 +21,16 @@ const upload = multer({ storage: multer.memoryStorage() });
 // GET /api/products/stats
 router.get('/stats', (req, res) => {
   try {
-    const row = db.prepare('SELECT COUNT(*) as count FROM products_master').get();
-    res.json({ count: row?.count ?? getMasterCount() });
+    const row = db.prepare(`
+      SELECT
+        COUNT(*) as count,
+        SUM(CASE WHEN COALESCE(is_manual, 0) = 1 THEN 1 ELSE 0 END) as manualCount
+      FROM products_master
+    `).get();
+    res.json({
+      count: row?.count ?? getMasterCount(),
+      manualCount: Number(row?.manualCount) || 0,
+    });
   } catch (error) {
     res.status(500).json({ error: 'Failed to load product master stats' });
   }
@@ -71,8 +80,8 @@ router.post('/add', (req, res) => {
 
     db.prepare(`
       INSERT OR REPLACE INTO products_master (
-        barcode, item_name, category, sub_category, packing_unit, cost_price, selling_price
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        barcode, item_name, category, sub_category, packing_unit, cost_price, selling_price, is_manual, added_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP)
     `).run(
       row.barcode,
       row.item_name,
@@ -84,10 +93,119 @@ router.post('/add', (req, res) => {
     );
 
     upsertMasterIndexRow(row);
-    res.status(201).json({ success: true, product: row, totalCount: getMasterCount() });
+    const manualRow = db.prepare('SELECT COUNT(*) as c FROM products_master WHERE COALESCE(is_manual, 0) = 1').get();
+    res.status(201).json({
+      success: true,
+      product: { ...row, is_manual: 1 },
+      totalCount: getMasterCount(),
+      manualCount: Number(manualRow?.c) || 0,
+    });
   } catch (error) {
     console.error('Error adding product to master:', error);
     res.status(500).json({ error: error.message || 'Failed to add product to Master Catalog' });
+  }
+});
+
+// GET /api/products/manual
+// Lists all manually quick-added SKUs preserved across Master Sheet re-uploads
+router.get('/manual', (req, res) => {
+  try {
+    const rows = db.prepare(`
+      SELECT barcode, item_name, category, sub_category, packing_unit, cost_price, selling_price, added_at
+      FROM products_master
+      WHERE COALESCE(is_manual, 0) = 1
+      ORDER BY COALESCE(added_at, '') DESC, barcode ASC
+    `).all();
+    res.json(rows);
+  } catch (error) {
+    console.error('Error listing manual master products:', error);
+    res.status(500).json({ error: 'Failed to load manually added SKUs' });
+  }
+});
+
+// GET /api/products/manual/export
+// Exports all quick-added SKUs in the exact 7-column layout of the ERP Master Sheet
+router.get('/manual/export', async (req, res) => {
+  try {
+    const rows = db.prepare(`
+      SELECT barcode, item_name, category, sub_category, packing_unit, cost_price, selling_price
+      FROM products_master
+      WHERE COALESCE(is_manual, 0) = 1
+      ORDER BY COALESCE(added_at, '') DESC, barcode ASC
+    `).all();
+
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'Invoice Extractor Pro';
+    workbook.created = new Date();
+    const sheet = workbook.addWorksheet('New_Master_SKUs');
+
+    sheet.columns = [
+      { header: 'Cost Price', key: 'cost_price', width: 15 },
+      { header: 'Selling Price', key: 'selling_price', width: 15 },
+      { header: 'Packing Unit', key: 'packing_unit', width: 16 },
+      { header: 'Sub Category', key: 'sub_category', width: 18 },
+      { header: 'Category', key: 'category', width: 20 },
+      { header: 'Item Name', key: 'item_name', width: 38 },
+      { header: 'Barcode', key: 'barcode', width: 22 },
+    ];
+
+    const headerRow = sheet.getRow(1);
+    headerRow.height = 28;
+    headerRow.eachCell((cell) => {
+      cell.font = { name: 'Arial', size: 12, bold: true, color: { argb: 'FFFFFFFF' } };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF065F46' } };
+      cell.alignment = { vertical: 'middle', horizontal: 'center' };
+    });
+
+    for (const r of rows) {
+      const added = sheet.addRow({
+        cost_price: Number(r.cost_price) || 0,
+        selling_price: Number(r.selling_price) || 0,
+        packing_unit: r.packing_unit || '',
+        sub_category: r.sub_category || '',
+        category: r.category || '',
+        item_name: r.item_name || '',
+        barcode: String(r.barcode || ''),
+      });
+      added.height = 22;
+      added.getCell('barcode').numFmt = '@';
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const buffer = await workbook.xlsx.writeBuffer();
+    res.setHeader('Content-Disposition', `attachment; filename="New_Master_SKUs_${today}.xlsx"`);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.send(Buffer.from(buffer));
+  } catch (error) {
+    console.error('Error exporting manual master products:', error);
+    res.status(500).json({ error: 'Failed to export newly added SKUs' });
+  }
+});
+
+// DELETE /api/products/manual/:barcode
+router.delete('/manual/:barcode', (req, res) => {
+  try {
+    const code = String(req.params.barcode || '').trim();
+    if (!code) return res.status(400).json({ error: 'Barcode is required' });
+
+    const info = db
+      .prepare('DELETE FROM products_master WHERE barcode = ? AND COALESCE(is_manual, 0) = 1')
+      .run(code);
+    if (info.changes === 0) {
+      return res.status(404).json({ error: 'Manual SKU not found' });
+    }
+
+    const totalCount = reloadMasterIndex();
+    const manualRow = db.prepare('SELECT COUNT(*) as c FROM products_master WHERE COALESCE(is_manual, 0) = 1').get();
+    res.json({
+      success: true,
+      deleted: code,
+      totalCount,
+      manualCount: Number(manualRow?.c) || 0,
+    });
+  } catch (error) {
+    console.error('Error deleting manual master product:', error);
+    res.status(500).json({ error: 'Failed to delete manual SKU' });
   }
 });
 
@@ -204,15 +322,14 @@ router.post('/upload', upload.single('file'), async (req, res) => {
     const worksheet = workbook.Sheets[firstSheetName];
     const sheetRows = XLSX.utils.sheet_to_json(worksheet, { header: 1, raw: true, defval: '' });
 
-    // Begin transaction
+    // Begin transaction: replace official ERP rows while preserving quick-added manual SKUs not yet in the ERP sheet
     const transaction = db.transaction((rows) => {
-      // Clear existing
-      db.prepare('DELETE FROM products_master').run();
-      
+      db.prepare('DELETE FROM products_master WHERE COALESCE(is_manual, 0) = 0').run();
+
       const insert = db.prepare(`
         INSERT OR REPLACE INTO products_master (
-          barcode, item_name, category, sub_category, packing_unit, cost_price, selling_price
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+          barcode, item_name, category, sub_category, packing_unit, cost_price, selling_price, is_manual, added_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL)
       `);
 
       for (const row of rows) {
@@ -267,8 +384,10 @@ router.post('/upload', upload.single('file'), async (req, res) => {
 
     transaction(parsedRows);
     const totalCount = reloadMasterIndex();
+    const manualRow = db.prepare('SELECT COUNT(*) as c FROM products_master WHERE COALESCE(is_manual, 0) = 1').get();
+    const preservedManualCount = Number(manualRow?.c) || 0;
 
-    res.json({ success: true, count: totalCount });
+    res.json({ success: true, count: totalCount, preservedManualCount });
   } catch (error) {
     console.error('Error uploading product master:', error);
     res.status(500).json({ error: error.message || 'Failed to process Excel file' });

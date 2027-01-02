@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   LayoutDashboard,
   Users,
+  BarChart3,
   Settings,
   ChevronLeft,
   ChevronRight,
@@ -9,7 +10,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 
-export type NavView = 'dashboard' | 'workspace' | 'partners' | 'defaults';
+export type NavView = 'dashboard' | 'workspace' | 'partners' | 'reports' | 'defaults';
 
 interface IncircleSidebarProps {
   currentView: NavView;
@@ -120,6 +121,21 @@ export const IncircleSidebar: React.FC<IncircleSidebarProps> = React.memo(({
                 {partnerCount}
               </Badge>
             )}
+          </Button>
+
+          {/* Reports & Price-Hike Insights */}
+          <Button
+            variant={currentView === 'reports' ? 'secondary' : 'ghost'}
+            onClick={() => onSelectView('reports')}
+            className={`w-full ${isCollapsed ? 'justify-center px-0' : 'justify-start px-2.5'} gap-2.5 h-10 rounded-xl font-semibold text-xs ${
+              currentView === 'reports'
+                ? 'bg-secondary text-secondary-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+            title="Reports & Insights"
+          >
+            <BarChart3 className={`w-4 h-4 shrink-0 ${currentView === 'reports' ? 'text-primary' : 'text-muted-foreground'}`} />
+            {!isCollapsed && <span className="truncate">Reports</span>}
           </Button>
 
           {/* Default Values / Settings */}

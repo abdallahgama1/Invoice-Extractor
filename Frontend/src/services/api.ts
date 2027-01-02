@@ -73,6 +73,74 @@ export interface BackupsInfoResponse {
   backups: BackupSnapshot[];
 }
 
+export interface ManualMasterProduct {
+  barcode: string;
+  item_name: string;
+  category: string;
+  sub_category: string;
+  packing_unit: string;
+  cost_price: number;
+  selling_price: number;
+  added_at?: string;
+}
+
+export type ReportRange = 'ALL' | 'THIS_MONTH' | '30D' | '90D' | 'THIS_YEAR';
+
+export interface ReportMonthlyPoint {
+  month: string;
+  purchases: number;
+  sales: number;
+  purchaseCount: number;
+  salesCount: number;
+}
+
+export interface ReportPartnerRank {
+  code: string;
+  name: string;
+  invoiceCount: number;
+  itemCount: number;
+  totalAmount: number;
+  sharePct: number;
+}
+
+export interface ReportPriceHike {
+  barcode: string;
+  productName: string;
+  supplierCode: string;
+  supplierName: string;
+  invoiceId: number;
+  invoiceNumber: string;
+  invoiceDate: string;
+  quantity: number;
+  baselinePrice: number;
+  baselineSource: 'prev_invoice' | 'master_cost';
+  newPrice: number;
+  unitDiff: number;
+  deltaPct: number;
+  totalImpact: number;
+}
+
+export interface ReportsOverviewResponse {
+  range: ReportRange;
+  minChangePct: number;
+  kpis: {
+    purchaseTotal: number;
+    purchaseCount: number;
+    purchaseUnits: number;
+    salesTotal: number;
+    salesCount: number;
+    salesUnits: number;
+    activeSuppliers: number;
+    activeCustomers: number;
+    priceHikeCount: number;
+    totalHikeImpact: number;
+  };
+  monthlySeries: ReportMonthlyPoint[];
+  topSuppliers: ReportPartnerRank[];
+  topCustomers: ReportPartnerRank[];
+  priceHikes: ReportPriceHike[];
+}
+
 export const extractInvoice = async (
   files: File | File[], 
   model?: string, 
@@ -302,6 +370,37 @@ export const deleteBackupSnapshot = async (filename: string): Promise<BackupsInf
 
 export const getBackupDownloadUrl = (filename: string) =>
   `http://localhost:11440/api/backups/${encodeURIComponent(filename)}/download`;
+
+// Manual Quick-Added Master SKUs API
+export const fetchManualMasterProducts = async (): Promise<ManualMasterProduct[]> => {
+  const response = await api.get('/products/manual');
+  return response.data || [];
+};
+
+export const deleteManualMasterProduct = async (barcode: string) => {
+  const response = await api.delete(`/products/manual/${encodeURIComponent(barcode)}`);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(MASTER_PRODUCTS_UPDATED_EVENT, { detail: response.data }));
+  }
+  return response.data;
+};
+
+export const getManualProductsExportUrl = () =>
+  'http://localhost:11440/api/products/manual/export';
+
+// Reports & Price-Hike Insights API
+export const fetchReportsOverview = async (
+  range: ReportRange = 'ALL',
+  minChangePct = 5
+): Promise<ReportsOverviewResponse> => {
+  const response = await api.get('/reports/overview', {
+    params: { range, minChangePct },
+  });
+  return response.data;
+};
+
+export const getReportsExportUrl = (range: ReportRange = 'ALL', minChangePct = 5) =>
+  `http://localhost:11440/api/reports/export?range=${encodeURIComponent(range)}&minChangePct=${encodeURIComponent(minChangePct)}`;
 
 // Partners SQLite API
 export const fetchPartners = async (type?: string) => {

@@ -1,22 +1,40 @@
-import React, { useRef, useState, useEffect, useCallback } from 'react';
+import React, { useRef, useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { Loader2, Layers } from 'lucide-react';
 import { useWorkspace, INVOICE_HISTORY_UPDATED_EVENT } from '@/hooks/useWorkspace';
 import { useBatchQueue } from '@/hooks/useBatchQueue';
 import { IncircleSidebar, type NavView } from '@/components/layout/IncircleSidebar';
 import { IncircleHeader } from '@/components/layout/IncircleHeader';
 import { IncircleDashboard } from '@/components/dashboard/IncircleDashboard';
-import { BatchUploadDialog, type UploadPresetContext } from '@/components/dashboard/BatchUploadDialog';
+import type { UploadPresetContext } from '@/components/dashboard/BatchUploadDialog';
 import { ControlPanel } from '@/components/workspace/ControlPanel';
 import { DataGridPanel } from '@/components/workspace/DataGridPanel';
 import { ImagePanel } from '@/components/workspace/ImagePanel';
-import { PartnersPage } from '@/components/partners/PartnersPage';
-import { DefaultsPage } from '@/components/settings/DefaultsPage';
 import { getPartners, initPartnersFromServer, PARTNERS_UPDATED_EVENT, type Partner } from '@/services/partnerService';
 import { setLastBillType } from '@/services/billTypeService';
 import { LoadingOverlay } from '@/components/Shared/LoadingOverlay';
 import { Button } from '@/components/ui/button';
 import { ThemeProvider } from '@/components/theme-provider';
 import * as api from '@/services/api';
+
+const BatchUploadDialog = lazy(() =>
+  import('@/components/dashboard/BatchUploadDialog').then((m) => ({ default: m.BatchUploadDialog }))
+);
+const PartnersPage = lazy(() =>
+  import('@/components/partners/PartnersPage').then((m) => ({ default: m.PartnersPage }))
+);
+const ReportsPage = lazy(() =>
+  import('@/components/reports/ReportsPage').then((m) => ({ default: m.ReportsPage }))
+);
+const DefaultsPage = lazy(() =>
+  import('@/components/settings/DefaultsPage').then((m) => ({ default: m.DefaultsPage }))
+);
+
+const LazyViewFallback = () => (
+  <div className="flex items-center justify-center py-20 gap-2 text-xs text-muted-foreground">
+    <Loader2 className="h-4 w-4 animate-spin text-primary" />
+    <span>Loading view...</span>
+  </div>
+);
 
 const SPLIT_VIEW_KEY = 'incircle_workspace_split_view';
 const SPLIT_WIDTH_KEY = 'incircle_workspace_split_pct';
@@ -26,10 +44,11 @@ function AppContent() {
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const [currentView, setCurrentView] = useState<NavView>('dashboard');
 
-  // Independent per-view search states so searching invoices never leaks into line items or partners
+  // Independent per-view search states so searching invoices never leaks into line items, partners, or reports
   const [dashboardSearch, setDashboardSearch] = useState<string>('');
   const [workspaceSearch, setWorkspaceSearch] = useState<string>('');
   const [partnerSearch, setPartnerSearch] = useState<string>('');
+  const [reportSearch, setReportSearch] = useState<string>('');
 
   const [historyInvoices, setHistoryInvoices] = useState<any[]>([]);
   const [reviewQueueIds, setReviewQueueIds] = useState<number[]>([]);
@@ -317,12 +336,15 @@ function AppContent() {
       ? workspaceSearch
       : currentView === 'partners'
       ? partnerSearch
+      : currentView === 'reports'
+      ? reportSearch
       : dashboardSearch;
 
   const handleHeaderSearchChange = useCallback(
     (val: string) => {
       if (currentView === 'workspace') setWorkspaceSearch(val);
       else if (currentView === 'partners') setPartnerSearch(val);
+      else if (currentView === 'reports') setReportSearch(val);
       else if (currentView === 'dashboard') setDashboardSearch(val);
     },
     [currentView]
@@ -385,20 +407,24 @@ function AppContent() {
         </div>
       )}
 
-      {/* Unified Upload Invoices Dialog (Separate Batch or Combine into 1 Invoice) */}
-      <BatchUploadDialog
-        open={isBatchDialogOpen}
-        onOpenChange={setIsBatchDialogOpen}
-        preset={uploadPreset}
-        jobs={batchQueue.jobs}
-        stats={batchQueue.stats}
-        onEnqueueFiles={batchQueue.enqueueFiles}
-        onCombineUpload={handleCombineUpload}
-        onRetryJob={batchQueue.retryJob}
-        onRemoveJob={batchQueue.removeJob}
-        onClearFinished={batchQueue.clearFinished}
-        onOpenInvoice={handleSelectInvoice}
-      />
+      {/* Unified Upload Invoices Dialog (Lazy-loaded on first open) */}
+      {isBatchDialogOpen && (
+        <Suspense fallback={null}>
+          <BatchUploadDialog
+            open={isBatchDialogOpen}
+            onOpenChange={setIsBatchDialogOpen}
+            preset={uploadPreset}
+            jobs={batchQueue.jobs}
+            stats={batchQueue.stats}
+            onEnqueueFiles={batchQueue.enqueueFiles}
+            onCombineUpload={handleCombineUpload}
+            onRetryJob={batchQueue.retryJob}
+            onRemoveJob={batchQueue.removeJob}
+            onClearFinished={batchQueue.clearFinished}
+            onOpenInvoice={handleSelectInvoice}
+          />
+        </Suspense>
+      )}
 
       {/* Non-blocking Floating Batch Progress Pill when dialog is closed */}
       {!isBatchDialogOpen && batchQueue.stats.isRunning && (
@@ -458,35 +484,46 @@ function AppContent() {
               searchQuery={dashboardSearch}
             />
           ) : currentView === 'partners' ? (
-            <PartnersPage
-              searchQuery={partnerSearch}
-              onSearchChange={setPartnerSearch}
-              onSelectPartnerForStudio={(partner: Partner) => {
-                if (partner.type === 'supplier') {
-                  setLastBillType('OrderBills');
-                  openUploadDialog({
-                    billType: 'OrderBills',
-                    partnerId: partner.code,
-                    promptNotes: partner.aiPromptNotes || '',
-                  });
-                } else if (partner.type === 'customer') {
-                  setLastBillType('SalesBills');
-                  openUploadDialog({
-                    billType: 'SalesBills',
-                    partnerId: partner.code,
-                    promptNotes: partner.aiPromptNotes || '',
-                  });
-                } else {
-                  setWorkspaceSearch('');
-                  createNewInvoice();
-                  setMetadata(prev => ({ ...prev, orderAgentId: partner.code, salesAgentId: partner.code }));
-                  setCurrentView('workspace');
-                }
-              }}
-              onOpenInvoiceStudio={() => openUploadDialog(null)}
-            />
+            <Suspense fallback={<LazyViewFallback />}>
+              <PartnersPage
+                searchQuery={partnerSearch}
+                onSearchChange={setPartnerSearch}
+                onSelectPartnerForStudio={(partner: Partner) => {
+                  if (partner.type === 'supplier') {
+                    setLastBillType('OrderBills');
+                    openUploadDialog({
+                      billType: 'OrderBills',
+                      partnerId: partner.code,
+                      promptNotes: partner.aiPromptNotes || '',
+                    });
+                  } else if (partner.type === 'customer') {
+                    setLastBillType('SalesBills');
+                    openUploadDialog({
+                      billType: 'SalesBills',
+                      partnerId: partner.code,
+                      promptNotes: partner.aiPromptNotes || '',
+                    });
+                  } else {
+                    setWorkspaceSearch('');
+                    createNewInvoice();
+                    setMetadata(prev => ({ ...prev, orderAgentId: partner.code, salesAgentId: partner.code }));
+                    setCurrentView('workspace');
+                  }
+                }}
+                onOpenInvoiceStudio={() => openUploadDialog(null)}
+              />
+            </Suspense>
+          ) : currentView === 'reports' ? (
+            <Suspense fallback={<LazyViewFallback />}>
+              <ReportsPage
+                searchQuery={reportSearch}
+                onSelectInvoice={(id) => handleSelectInvoice(id)}
+              />
+            </Suspense>
           ) : currentView === 'defaults' ? (
-            <DefaultsPage />
+            <Suspense fallback={<LazyViewFallback />}>
+              <DefaultsPage />
+            </Suspense>
           ) : (
             /* Invoice Editor Workspace with Responsive Collapsible Header & Optional Side-by-Side Split View */
             <div className="flex flex-col flex-1 min-h-0 gap-3.5 w-full">

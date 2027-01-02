@@ -29,9 +29,14 @@ import {
   createManualBackup,
   deleteBackupSnapshot,
   getBackupDownloadUrl,
+  fetchManualMasterProducts,
+  deleteManualMasterProduct,
+  getManualProductsExportUrl,
   type BarcodeAliasRecord,
   type BackupsInfoResponse,
+  type ManualMasterProduct,
 } from '@/services/api';
+import { formatMoney } from '@/lib/utils';
 
 const formatBytes = (bytes: number) => {
   if (!bytes || bytes <= 0) return '0 B';
@@ -44,6 +49,7 @@ export const DefaultsPage: React.FC = () => {
   const [defaults, setDefaults] = useState<InvoiceDefaults>(() => getDefaults());
   const [saved, setSaved] = useState(false);
   const [masterCount, setMasterCount] = useState<number | null>(null);
+  const [manualProducts, setManualProducts] = useState<ManualMasterProduct[]>([]);
   const [uploadingMaster, setUploadingMaster] = useState(false);
   const [aliases, setAliases] = useState<BarcodeAliasRecord[]>([]);
   const [aliasSearch, setAliasSearch] = useState('');
@@ -54,6 +60,9 @@ export const DefaultsPage: React.FC = () => {
     getMasterProductStats()
       .then((res) => setMasterCount(res?.count ?? null))
       .catch(() => {});
+    fetchManualMasterProducts()
+      .then((rows) => setManualProducts(rows || []))
+      .catch(() => {});
     fetchBarcodeAliases()
       .then((list) => setAliases(list || []))
       .catch(() => {});
@@ -61,6 +70,16 @@ export const DefaultsPage: React.FC = () => {
       .then((info) => setBackupsInfo(info))
       .catch(() => {});
   }, []);
+
+  const handleDeleteManualProduct = async (barcode: string) => {
+    try {
+      const res = await deleteManualMasterProduct(barcode);
+      setManualProducts((prev) => prev.filter((p) => p.barcode !== barcode));
+      if (res?.totalCount !== undefined) setMasterCount(res.totalCount);
+    } catch (err) {
+      console.error('Failed to delete manual SKU:', err);
+    }
+  };
 
   const handleCreateBackup = async () => {
     try {
@@ -361,18 +380,36 @@ export const DefaultsPage: React.FC = () => {
               <UploadCloud className="h-4 w-4" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="text-sm font-bold text-foreground">Inventory Master Data</h3>
                 {masterCount !== null && (
                   <Badge variant="secondary" className="text-[10px] font-mono">
                     {masterCount.toLocaleString()} products
                   </Badge>
                 )}
+                {manualProducts.length > 0 && (
+                  <Badge variant="outline" className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 border-emerald-500/30 bg-emerald-500/10">
+                    {manualProducts.length} quick-added
+                  </Badge>
+                )}
               </div>
-              <p className="text-[11px] text-muted-foreground">Upload product_master.xlsx or .xls to update cost prices &amp; validation</p>
+              <p className="text-[11px] text-muted-foreground">
+                Upload product_master.xlsx or .xls to update cost prices &amp; validation. Quick-added SKUs are automatically preserved until included in your ERP sheet.
+              </p>
             </div>
           </div>
-          <div>
+          <div className="flex items-center gap-2 shrink-0">
+            {manualProducts.length > 0 && (
+              <a
+                href={getManualProductsExportUrl()}
+                download
+                title="Export quick-added SKUs in 7-column ERP Master Sheet format"
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-semibold rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 transition-colors"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export New SKUs</span>
+              </a>
+            )}
             <Button
               variant="outline"
               size="sm"
@@ -396,7 +433,12 @@ export const DefaultsPage: React.FC = () => {
                     if (result?.count !== undefined) {
                       setMasterCount(result.count);
                     }
-                    alert(`Master inventory updated successfully! (${(result?.count ?? 0).toLocaleString()} products loaded)`);
+                    const refreshedManual = await fetchManualMasterProducts().catch(() => []);
+                    setManualProducts(refreshedManual || []);
+                    const preservedNote = result?.preservedManualCount
+                      ? ` (${result.preservedManualCount} quick-added SKUs preserved)`
+                      : '';
+                    alert(`Master inventory updated successfully! (${(result?.count ?? 0).toLocaleString()} products loaded${preservedNote})`);
                   } catch (err: any) {
                     const msg = err?.response?.data?.error || err?.message || 'Failed to upload master file.';
                     alert(`Failed to upload master file: ${msg}`);
@@ -410,6 +452,43 @@ export const DefaultsPage: React.FC = () => {
             />
           </div>
         </div>
+
+        {manualProducts.length > 0 && (
+          <div className="rounded-xl border border-border divide-y divide-border max-h-48 overflow-y-auto">
+            {manualProducts.map((mp) => (
+              <div
+                key={mp.barcode}
+                className="px-3.5 py-2 flex items-center justify-between gap-3 text-xs hover:bg-muted/30 transition-colors"
+              >
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-mono font-semibold text-foreground">{mp.barcode}</span>
+                    {mp.category && (
+                      <Badge variant="outline" className="text-[10px] py-0 px-1.5" dir="auto">
+                        {mp.category}
+                      </Badge>
+                    )}
+                    <span className="text-[11px] font-mono text-muted-foreground">
+                      Cost: {formatMoney(mp.cost_price)}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground truncate" dir="auto">
+                    {mp.item_name || 'Unnamed product'}
+                  </p>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => handleDeleteManualProduct(mp.barcode)}
+                  title="Remove quick-added SKU"
+                  className="h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg shrink-0"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
       </Card>
 
       {/* Learned Barcode Aliases Manager */}
