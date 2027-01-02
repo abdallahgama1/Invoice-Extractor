@@ -333,8 +333,8 @@ const invokeModel = async ({
           err.message.includes('rate-limited') ||
           err.message.includes('ResourceExhausted'));
       if (i < retries && isRateLimit) {
-        console.warn('[AI Service] High demand or rate limit. Waiting 4 seconds before retry...');
-        await delay(4000);
+        console.warn('[AI Service] High demand or rate limit. Waiting 2 seconds before retry...');
+        await delay(2000);
       } else {
         throw err;
       }
@@ -692,7 +692,7 @@ export const extractInvoiceDataBatched = async (
   for (let w = 0; w < Math.min(concurrency, batches.length); w++) {
     workers.push(
       (async () => {
-        if (w > 0) await delay(w * 350);
+        if (w > 0) await delay(w * 150);
         await worker();
       })()
     );
