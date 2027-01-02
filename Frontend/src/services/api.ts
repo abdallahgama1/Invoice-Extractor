@@ -35,6 +35,44 @@ export interface BarcodeAliasRecord {
   updatedAt?: string;
 }
 
+export interface ProductHistoryEntry {
+  invoiceId: number;
+  invoiceNumber: string;
+  invoiceDate: string;
+  billType: 'OrderBills' | 'SalesBills';
+  partnerCode: string;
+  partnerName: string;
+  quantity: number;
+  price: number;
+}
+
+export interface ProductPriceHistoryResponse {
+  barcode: string;
+  masterCost: number | null;
+  masterItemName: string;
+  summary: {
+    count: number;
+    minPrice: number | null;
+    maxPrice: number | null;
+    avgPrice: number | null;
+    lastPrice: number | null;
+  };
+  entries: ProductHistoryEntry[];
+}
+
+export interface BackupSnapshot {
+  filename: string;
+  sizeBytes: number;
+  createdAt: string;
+  kind: 'auto' | 'manual';
+}
+
+export interface BackupsInfoResponse {
+  dbSizeBytes: number;
+  maxRetained: number;
+  backups: BackupSnapshot[];
+}
+
 export const extractInvoice = async (
   files: File | File[], 
   model?: string, 
@@ -155,6 +193,15 @@ export const generateExcel = async (historyId: number | null, targetType: string
   return response.data;
 };
 
+export const exportBulkInvoices = async (ids: number[]) => {
+  const response = await api.post(
+    '/export-bulk',
+    { ids },
+    { responseType: 'blob' }
+  );
+  return response.data;
+};
+
 export const fetchHistoryList = async () => {
   const response = await api.get('/history');
   return response.data;
@@ -206,6 +253,55 @@ export const searchMasterProducts = async (
   });
   return response.data || [];
 };
+
+export const addMasterProduct = async (payload: {
+  barcode: string;
+  item_name: string;
+  cost_price: number;
+  selling_price?: number;
+  category?: string;
+  sub_category?: string;
+  packing_unit?: string;
+}) => {
+  const response = await api.post('/products/add', payload);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(MASTER_PRODUCTS_UPDATED_EVENT, { detail: response.data }));
+  }
+  return response.data;
+};
+
+export const fetchProductPriceHistory = async (
+  barcode: string,
+  excludeInvoiceId?: number | null,
+  limit = 6
+): Promise<ProductPriceHistoryResponse> => {
+  const response = await api.get(`/products/${encodeURIComponent(barcode)}/history`, {
+    params: {
+      excludeInvoiceId: excludeInvoiceId || undefined,
+      limit,
+    },
+  });
+  return response.data;
+};
+
+// Database Backups API
+export const fetchBackups = async (): Promise<BackupsInfoResponse> => {
+  const response = await api.get('/backups');
+  return response.data;
+};
+
+export const createManualBackup = async (): Promise<BackupsInfoResponse & { backup: BackupSnapshot }> => {
+  const response = await api.post('/backups/create');
+  return response.data;
+};
+
+export const deleteBackupSnapshot = async (filename: string): Promise<BackupsInfoResponse> => {
+  const response = await api.delete(`/backups/${encodeURIComponent(filename)}`);
+  return response.data;
+};
+
+export const getBackupDownloadUrl = (filename: string) =>
+  `http://localhost:11440/api/backups/${encodeURIComponent(filename)}/download`;
 
 // Partners SQLite API
 export const fetchPartners = async (type?: string) => {

@@ -9,8 +9,10 @@ import type { LineItem, ActivePartnerInfo } from '@/hooks/useWorkspace';
 import {
   saveBarcodeAlias,
   deleteBarcodeAlias,
+  fetchProductPriceHistory,
   type MasterSuggestion,
   type MasterSearchResult,
+  type ProductPriceHistoryResponse,
 } from '@/services/api';
 import { getDefaults, DEFAULTS_UPDATED_EVENT } from '@/services/defaultsService';
 import { normalizeArabic } from '@/services/partnerService';
@@ -34,9 +36,16 @@ import {
   TrendingUp,
   X,
   PanelRight,
+  Undo2,
+  Redo2,
+  PackagePlus,
+  History,
+  Loader2,
+  ExternalLink,
 } from 'lucide-react';
 import { ImagePanel } from '@/components/workspace/ImagePanel';
 import { MasterSearchDialog } from '@/components/workspace/MasterSearchDialog';
+import { QuickAddMasterDialog, type QuickAddMasterSeed } from '@/components/workspace/QuickAddMasterDialog';
 import { normalizeArabicNumerals, normalizeLocalBarcode, formatMoney, formatUnitPrice } from '@/lib/utils';
 
 const ROW_HEIGHT = 50;
@@ -57,6 +66,17 @@ interface FixMenuState {
   left: number;
 }
 
+interface PriceHistoryMenuState {
+  barcode: string;
+  productName: string;
+  currentPrice: number;
+  top: number;
+  left: number;
+  loading: boolean;
+  data: ProductPriceHistoryResponse | null;
+  error: string | null;
+}
+
 type EditableGridCol = 'barcode' | 'product_name' | 'quantity' | 'price';
 
 interface LineItemRowProps {
@@ -73,6 +93,8 @@ interface LineItemRowProps {
   onDeleteRow: (index: number) => void;
   onOpenFixMenu: (index: number, item: LineItem, anchorEl: HTMLElement) => void;
   onOpenMasterSearch: (index: number, item: LineItem) => void;
+  onOpenQuickAddMaster: (index: number, item: LineItem) => void;
+  onOpenPriceHistory: (item: LineItem, anchorEl: HTMLElement) => void;
 }
 
 const LineItemRow = React.memo<LineItemRowProps>(({
@@ -89,6 +111,8 @@ const LineItemRow = React.memo<LineItemRowProps>(({
   onDeleteRow,
   onOpenFixMenu,
   onOpenMasterSearch,
+  onOpenQuickAddMaster,
+  onOpenPriceHistory,
 }) => {
   const [isEditingPrice, setIsEditingPrice] = useState(false);
   const [draftPrice, setDraftPrice] = useState('');
@@ -163,16 +187,28 @@ const LineItemRow = React.memo<LineItemRowProps>(({
               Fix?
             </button>
           ) : isNotFound ? (
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => onOpenMasterSearch(index, item)}
-              title="Search full Master Product Catalog"
-              className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-primary/12 text-primary border border-primary/25 hover:bg-primary/20 focus:outline-none focus-visible:ring-1 focus-visible:ring-primary/50 cursor-pointer"
-            >
-              <Search className="h-2.5 w-2.5" />
-              Search
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => onOpenMasterSearch(index, item)}
+                title="Search full Master Product Catalog"
+                className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-primary/12 text-primary border border-primary/25 hover:bg-primary/20 focus:outline-none focus-visible:ring-1 focus-visible:ring-primary/50 cursor-pointer"
+              >
+                <Search className="h-2.5 w-2.5" />
+                Search
+              </button>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => onOpenQuickAddMaster(index, item)}
+                title="Register this new SKU directly in Master Catalog"
+                className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 hover:bg-emerald-500/20 focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400/50 cursor-pointer"
+              >
+                <PackagePlus className="h-2.5 w-2.5" />
+                Add
+              </button>
+            </>
           ) : null}
         </div>
       </TableCell>
@@ -206,11 +242,13 @@ const LineItemRow = React.memo<LineItemRowProps>(({
       </TableCell>
 
       <TableCell className="p-2">
-        <div className="flex items-center justify-end gap-1.5">
-          {hasPriceAlert && (
-            <span
-              title={`Master Cost: ${formatMoney(costVal)} • Invoice: ${formatMoney(item.price)} (${priceDiffVal > 0 ? '+' : '-'}${formatMoney(Math.abs(priceDiffVal))} / ${(pctDiff as number) > 0 ? '+' : ''}${(pctDiff as number).toFixed(1)}%)`}
-              className={`shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums font-semibold border ${
+        <div className="flex items-center justify-end gap-1">
+          {hasPriceAlert ? (
+            <button
+              type="button"
+              onClick={(e) => onOpenPriceHistory(item, e.currentTarget)}
+              title={`Master Cost: ${formatMoney(costVal)} • Invoice: ${formatMoney(item.price)} (${priceDiffVal > 0 ? '+' : '-'}${formatMoney(Math.abs(priceDiffVal))} / ${(pctDiff as number) > 0 ? '+' : ''}${(pctDiff as number).toFixed(1)}%) — Click for SKU price history`}
+              className={`shrink-0 inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-mono tabular-nums font-semibold border cursor-pointer hover:opacity-85 transition-opacity ${
                 isSevereIncrease
                   ? 'bg-rose-500/15 text-rose-500 dark:text-rose-400 border-rose-500/30'
                   : isPriceIncrease
@@ -220,8 +258,17 @@ const LineItemRow = React.memo<LineItemRowProps>(({
             >
               {isPriceIncrease ? '▲' : '▼'} {isPriceIncrease ? '+' : ''}
               {Math.round(pctDiff as number)}%
-            </span>
-          )}
+            </button>
+          ) : item.barcode?.trim() ? (
+            <button
+              type="button"
+              onClick={(e) => onOpenPriceHistory(item, e.currentTarget)}
+              title="View past prices for this SKU across saved invoices"
+              className="opacity-0 group-hover:opacity-100 h-6 w-6 rounded-md inline-flex items-center justify-center text-muted-foreground/70 hover:text-primary hover:bg-primary/10 transition-all cursor-pointer shrink-0"
+            >
+              <History className="h-3 w-3" />
+            </button>
+          ) : null}
           <Input
             data-grid-row={visibleIdx}
             data-grid-col="price"
@@ -292,6 +339,12 @@ interface DataGridPanelProps {
   isSplitView?: boolean;
   onToggleSplitView?: () => void;
   openDocModalSignal?: number;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  historyId?: number | null;
+  onOpenInvoice?: (id: number) => void;
 }
 
 export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
@@ -317,6 +370,12 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
   isSplitView = false,
   onToggleSplitView,
   openDocModalSignal = 0,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
+  historyId = null,
+  onOpenInvoice,
 }) => {
   const disabled = uiStatus !== 'idle';
   const lineItemsRef = useRef<LineItem[]>(lineItems);
@@ -337,6 +396,13 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
   const [openFixMenu, setOpenFixMenu] = useState<FixMenuState | null>(null);
   const fixMenuRef = useRef<HTMLDivElement>(null);
 
+  const [priceHistoryMenu, setPriceHistoryMenu] = useState<PriceHistoryMenuState | null>(null);
+  const priceHistoryRef = useRef<HTMLDivElement>(null);
+  const priceHistoryReqRef = useRef(0);
+
+  const [quickAddSeed, setQuickAddSeed] = useState<QuickAddMasterSeed | null>(null);
+  const [quickAddToast, setQuickAddToast] = useState<string | null>(null);
+
   const [masterSearchTarget, setMasterSearchTarget] = useState<{
     index: number;
     initialQuery: string;
@@ -348,6 +414,34 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
     target: string;
     scope: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!quickAddToast) return;
+    const t = setTimeout(() => setQuickAddToast(null), 4500);
+    return () => clearTimeout(t);
+  }, [quickAddToast]);
+
+  // Global Ctrl+Z / Ctrl+Y shortcut for grid Undo/Redo (defers to native text undo while actively typing inside an input/textarea)
+  useEffect(() => {
+    if (!onUndo && !onRedo) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey && canUndo && onUndo) {
+        e.preventDefault();
+        onUndo();
+      } else if (((key === 'y') || (key === 'z' && e.shiftKey)) && canRedo && onRedo) {
+        e.preventDefault();
+        onRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [canUndo, canRedo, onUndo, onRedo]);
 
   useEffect(() => {
     if (!learnedToast) return;
@@ -378,16 +472,23 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
     }
   }, []);
 
-  // Close the single lazy Fix? popover on outside click or Escape
+  // Close the single lazy Fix? or Price History popover on outside click or Escape
   useEffect(() => {
-    if (!openFixMenu) return;
+    if (!openFixMenu && !priceHistoryMenu) return;
     const onMouseDown = (e: MouseEvent) => {
-      if (fixMenuRef.current && !fixMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (openFixMenu && fixMenuRef.current && !fixMenuRef.current.contains(target)) {
         setOpenFixMenu(null);
+      }
+      if (priceHistoryMenu && priceHistoryRef.current && !priceHistoryRef.current.contains(target)) {
+        setPriceHistoryMenu(null);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenFixMenu(null);
+      if (e.key === 'Escape') {
+        setOpenFixMenu(null);
+        setPriceHistoryMenu(null);
+      }
     };
     document.addEventListener('mousedown', onMouseDown);
     document.addEventListener('keydown', onKeyDown);
@@ -395,17 +496,18 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
       document.removeEventListener('mousedown', onMouseDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [openFixMenu]);
+  }, [openFixMenu, priceHistoryMenu]);
 
   const handleTableScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
     const nextTop = e.currentTarget.scrollTop;
     if (openFixMenu) setOpenFixMenu(null);
+    if (priceHistoryMenu) setPriceHistoryMenu(null);
     if (rafScrollRef.current !== null) return;
     rafScrollRef.current = window.requestAnimationFrame(() => {
       rafScrollRef.current = null;
       setScrollTop(nextTop);
     });
-  }, [openFixMenu]);
+  }, [openFixMenu, priceHistoryMenu]);
 
   const handleGridKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>, visibleIdx: number, col: EditableGridCol) => {
@@ -528,6 +630,80 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
     const rowLabel = `Row #${index + 1}${item.barcode ? ` (${item.barcode})` : ''}`;
     setMasterSearchTarget({ index, initialQuery, rowLabel });
   }, []);
+
+  const handleOpenQuickAddMaster = useCallback((index: number, item: LineItem) => {
+    setOpenFixMenu(null);
+    setQuickAddSeed({
+      rowIndex: index,
+      barcode: (item.barcode || '').trim(),
+      productName: (item.product_name || '').trim(),
+      price: Number(item.price) || 0,
+    });
+  }, []);
+
+  const handleMasterProductAdded = useCallback(
+    (product: { barcode: string; item_name: string; cost_price: number }, rowIndex: number) => {
+      const addedUpper = product.barcode.toUpperCase();
+      setLineItems(prev =>
+        prev.map((row, idx) => {
+          const rowCode = (row.barcode || '').trim().toUpperCase();
+          if (idx === rowIndex || (rowCode && rowCode === addedUpper)) {
+            return {
+              ...row,
+              barcode: idx === rowIndex ? product.barcode : row.barcode,
+              masterFound: true,
+              costPrice: product.cost_price,
+              difference: row.price - product.cost_price,
+              masterSuggestions: undefined,
+            };
+          }
+          return row;
+        })
+      );
+      setQuickAddToast(`Added ${product.barcode} to Master Catalog`);
+    },
+    [setLineItems]
+  );
+
+  const handleOpenPriceHistory = useCallback(
+    (item: LineItem, anchorEl: HTMLElement) => {
+      const code = (item.barcode || '').trim();
+      if (!code) return;
+      setOpenFixMenu(null);
+
+      const rect = anchorEl.getBoundingClientRect();
+      const menuWidth = 340;
+      const menuEstHeight = 290;
+      const left = Math.min(Math.max(12, rect.right - menuWidth), Math.max(12, window.innerWidth - menuWidth - 12));
+      const openUp = rect.bottom + menuEstHeight > window.innerHeight - 12;
+      const top = openUp ? Math.max(12, rect.top - menuEstHeight) : rect.bottom + 6;
+
+      const reqId = ++priceHistoryReqRef.current;
+      setPriceHistoryMenu({
+        barcode: code,
+        productName: item.product_name || '',
+        currentPrice: Number(item.price) || 0,
+        top,
+        left,
+        loading: true,
+        data: null,
+        error: null,
+      });
+
+      fetchProductPriceHistory(code, historyId, 6)
+        .then((data) => {
+          if (priceHistoryReqRef.current !== reqId) return;
+          setPriceHistoryMenu(prev => (prev ? { ...prev, loading: false, data } : null));
+        })
+        .catch((err) => {
+          if (priceHistoryReqRef.current !== reqId) return;
+          setPriceHistoryMenu(prev =>
+            prev ? { ...prev, loading: false, error: err?.message || 'Failed to load price history' } : null
+          );
+        });
+    },
+    [historyId]
+  );
 
   const handleSelectMasterProduct = useCallback((product: MasterSearchResult) => {
     if (!masterSearchTarget) return;
@@ -790,6 +966,31 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap justify-end">
+          {(onUndo || onRedo) && (
+            <div className="inline-flex items-center gap-0.5 bg-muted/40 border border-border/70 rounded-xl p-0.5">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={onUndo}
+                disabled={disabled || !canUndo}
+                title="Undo last line-item edit (Ctrl+Z)"
+                className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground disabled:opacity-30"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={onRedo}
+                disabled={disabled || !canRedo}
+                title="Redo edit (Ctrl+Y)"
+                className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground disabled:opacity-30"
+              >
+                <Redo2 className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          )}
+
           {selectedIndices.size > 0 && (
             <Button
               variant="destructive"
@@ -1009,6 +1210,8 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
                       onDeleteRow={handleDeleteRow}
                       onOpenFixMenu={handleOpenFixMenu}
                       onOpenMasterSearch={handleOpenMasterSearch}
+                      onOpenQuickAddMaster={handleOpenQuickAddMaster}
+                      onOpenPriceHistory={handleOpenPriceHistory}
                     />
                   ))
                 )}
@@ -1137,14 +1340,167 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
             ))}
           </div>
           <div className="-mx-1 my-1 h-px bg-border" />
-          <button
-            type="button"
-            onClick={() => handleOpenMasterSearch(openFixMenu.index, openFixMenu.item)}
-            className="w-full flex items-center gap-2 py-2 px-2.5 rounded-lg text-xs text-primary font-semibold hover:bg-accent cursor-pointer"
-          >
-            <Search className="h-3.5 w-3.5" />
-            <span>Search all Master Products...</span>
-          </button>
+          <div className="space-y-0.5">
+            <button
+              type="button"
+              onClick={() => handleOpenMasterSearch(openFixMenu.index, openFixMenu.item)}
+              className="w-full flex items-center gap-2 py-2 px-2.5 rounded-lg text-xs text-primary font-semibold hover:bg-accent cursor-pointer"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span>Search all Master Products...</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenQuickAddMaster(openFixMenu.index, openFixMenu.item)}
+              className="w-full flex items-center gap-2 py-2 px-2.5 rounded-lg text-xs text-emerald-600 dark:text-emerald-400 font-semibold hover:bg-accent cursor-pointer"
+            >
+              <PackagePlus className="h-3.5 w-3.5" />
+              <span>Add new SKU to Master Catalog...</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Single Lazy-Mounted SKU Price History Popover */}
+      {priceHistoryMenu && (
+        <div
+          ref={priceHistoryRef}
+          style={{ top: `${priceHistoryMenu.top}px`, left: `${priceHistoryMenu.left}px` }}
+          className="fixed z-50 w-[340px] rounded-xl border border-border bg-popover p-2 text-popover-foreground shadow-xl"
+        >
+          <div className="px-2 py-1.5 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-foreground">
+                <History className="h-3.5 w-3.5 text-primary shrink-0" />
+                <span>SKU Price History</span>
+                <span className="font-mono text-muted-foreground font-medium truncate">
+                  {priceHistoryMenu.barcode}
+                </span>
+              </div>
+              {priceHistoryMenu.productName && (
+                <p className="text-[10px] text-muted-foreground truncate mt-0.5" dir="auto">
+                  {priceHistoryMenu.productName}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setPriceHistoryMenu(null)}
+              className="text-muted-foreground hover:text-foreground cursor-pointer shrink-0"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="-mx-2 my-1 h-px bg-border" />
+
+          {priceHistoryMenu.loading ? (
+            <div className="py-6 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin text-primary" />
+              <span>Loading invoice archive...</span>
+            </div>
+          ) : priceHistoryMenu.error ? (
+            <div className="py-4 px-2 text-xs text-destructive text-center">
+              {priceHistoryMenu.error}
+            </div>
+          ) : (
+            <div className="space-y-2 pt-1">
+              {/* Mini Summary Row */}
+              <div className="grid grid-cols-3 gap-1.5 px-1">
+                <div className="rounded-lg bg-muted/45 px-2 py-1.5 text-center">
+                  <div className="text-[9px] uppercase tracking-wider text-muted-foreground font-semibold">Current</div>
+                  <div className="text-xs font-mono font-bold text-foreground">
+                    {formatUnitPrice(priceHistoryMenu.currentPrice, priceDecimals)}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-muted/45 px-2 py-1.5 text-center">
+                  <div className="text-[9px] uppercase tracking-wider text-muted-foreground font-semibold">Master Cost</div>
+                  <div className="text-xs font-mono font-bold text-foreground">
+                    {priceHistoryMenu.data?.masterCost !== null && priceHistoryMenu.data?.masterCost !== undefined
+                      ? formatMoney(priceHistoryMenu.data.masterCost)
+                      : '—'}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-muted/45 px-2 py-1.5 text-center">
+                  <div className="text-[9px] uppercase tracking-wider text-muted-foreground font-semibold">Last Paid</div>
+                  <div className="text-xs font-mono font-bold text-foreground">
+                    {priceHistoryMenu.data?.summary.lastPrice !== null && priceHistoryMenu.data?.summary.lastPrice !== undefined
+                      ? formatUnitPrice(priceHistoryMenu.data.summary.lastPrice, priceDecimals)
+                      : '—'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Historical Entries List */}
+              {!priceHistoryMenu.data || priceHistoryMenu.data.entries.length === 0 ? (
+                <div className="py-4 px-2 text-center text-[11px] text-muted-foreground">
+                  No previous invoices found for this barcode in your archive.
+                </div>
+              ) : (
+                <div className="max-h-48 overflow-y-auto divide-y divide-border/60 rounded-lg border border-border/70">
+                  {priceHistoryMenu.data.entries.map((entry) => {
+                    const delta = entry.price > 0
+                      ? ((priceHistoryMenu.currentPrice - entry.price) / entry.price) * 100
+                      : 0;
+                    const showDelta = entry.price > 0 && Math.abs(delta) >= 0.5;
+                    return (
+                      <div
+                        key={`${entry.invoiceId}-${entry.price}`}
+                        className="px-2.5 py-2 flex items-center justify-between gap-2 text-[11px] hover:bg-muted/35 transition-colors"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${entry.billType === 'SalesBills' ? 'bg-emerald-500' : 'bg-primary'}`} />
+                            <span className="font-semibold text-foreground truncate" dir="auto">
+                              {entry.partnerName}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 text-[10px] font-mono text-muted-foreground mt-0.5">
+                            <span>{entry.invoiceDate || '—'}</span>
+                            <span>•</span>
+                            <span>Qty {entry.quantity}</span>
+                            {onOpenInvoice && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPriceHistoryMenu(null);
+                                  onOpenInvoice(entry.invoiceId);
+                                }}
+                                title={`Open invoice #${entry.invoiceId}`}
+                                className="inline-flex items-center gap-0.5 text-primary hover:underline cursor-pointer ml-0.5"
+                              >
+                                <span>#{entry.invoiceId}</span>
+                                <ExternalLink className="h-2.5 w-2.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <div className="font-mono font-bold text-foreground">
+                            {formatUnitPrice(entry.price, priceDecimals)}
+                          </div>
+                          {showDelta && (
+                            <div className={`text-[9px] font-mono font-semibold ${delta > 0 ? 'text-amber-500' : 'text-emerald-500'}`}>
+                              now {delta > 0 ? '+' : ''}{delta.toFixed(1)}%
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {priceHistoryMenu.data && priceHistoryMenu.data.summary.count > 1 && (
+                <div className="flex items-center justify-between px-1.5 pt-0.5 text-[10px] font-mono text-muted-foreground">
+                  <span>Min: {formatMoney(priceHistoryMenu.data.summary.minPrice)}</span>
+                  <span>Avg: {formatMoney(priceHistoryMenu.data.summary.avgPrice)}</span>
+                  <span>Max: {formatMoney(priceHistoryMenu.data.summary.maxPrice)}</span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1278,6 +1634,28 @@ export const DataGridPanel: React.FC<DataGridPanelProps> = React.memo(({
           </button>
         </div>
       )}
+
+      {/* Quick-Add Master Product Confirmation Toast */}
+      {quickAddToast && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-card border border-emerald-500/35 shadow-xl text-xs font-semibold text-foreground">
+          <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
+          <span>{quickAddToast}</span>
+          <button
+            type="button"
+            onClick={() => setQuickAddToast(null)}
+            className="text-muted-foreground hover:text-foreground cursor-pointer ml-1"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Quick-Add New SKU to Master Catalog Dialog */}
+      <QuickAddMasterDialog
+        seed={quickAddSeed}
+        onClose={() => setQuickAddSeed(null)}
+        onAdded={handleMasterProductAdded}
+      />
 
       {/* Full Master Product Catalog Search Picker */}
       <MasterSearchDialog

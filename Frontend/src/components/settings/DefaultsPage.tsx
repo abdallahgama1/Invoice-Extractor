@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Settings, RotateCcw, Save, Check, UserCheck, Store, Layers, UploadCloud, Loader2, TrendingUp, ShieldCheck, Sparkles, Trash2, Search } from 'lucide-react';
+import { Settings, RotateCcw, Save, Check, UserCheck, Store, Layers, UploadCloud, Loader2, TrendingUp, ShieldCheck, Sparkles, Trash2, Search, Database, Download, HardDrive } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -25,8 +25,20 @@ import {
   getMasterProductStats,
   fetchBarcodeAliases,
   deleteBarcodeAlias,
+  fetchBackups,
+  createManualBackup,
+  deleteBackupSnapshot,
+  getBackupDownloadUrl,
   type BarcodeAliasRecord,
+  type BackupsInfoResponse,
 } from '@/services/api';
+
+const formatBytes = (bytes: number) => {
+  if (!bytes || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+};
 
 export const DefaultsPage: React.FC = () => {
   const [defaults, setDefaults] = useState<InvoiceDefaults>(() => getDefaults());
@@ -35,6 +47,8 @@ export const DefaultsPage: React.FC = () => {
   const [uploadingMaster, setUploadingMaster] = useState(false);
   const [aliases, setAliases] = useState<BarcodeAliasRecord[]>([]);
   const [aliasSearch, setAliasSearch] = useState('');
+  const [backupsInfo, setBackupsInfo] = useState<BackupsInfoResponse | null>(null);
+  const [creatingBackup, setCreatingBackup] = useState(false);
 
   useEffect(() => {
     getMasterProductStats()
@@ -43,7 +57,35 @@ export const DefaultsPage: React.FC = () => {
     fetchBarcodeAliases()
       .then((list) => setAliases(list || []))
       .catch(() => {});
+    fetchBackups()
+      .then((info) => setBackupsInfo(info))
+      .catch(() => {});
   }, []);
+
+  const handleCreateBackup = async () => {
+    try {
+      setCreatingBackup(true);
+      const res = await createManualBackup();
+      setBackupsInfo({
+        dbSizeBytes: res.dbSizeBytes,
+        maxRetained: res.maxRetained,
+        backups: res.backups,
+      });
+    } catch (err) {
+      console.error('Failed to create manual backup:', err);
+    } finally {
+      setCreatingBackup(false);
+    }
+  };
+
+  const handleDeleteBackup = async (filename: string) => {
+    try {
+      const res = await deleteBackupSnapshot(filename);
+      setBackupsInfo(res);
+    } catch (err) {
+      console.error('Failed to delete backup:', err);
+    }
+  };
 
   const filteredAliases = useMemo(() => {
     const q = aliasSearch.trim().toLowerCase();
@@ -444,6 +486,104 @@ export const DefaultsPage: React.FC = () => {
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      {/* Database Backups & Data Safety */}
+      <Card className="p-5 rounded-2xl border-border space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="h-8 w-8 rounded-xl bg-emerald-500/12 text-emerald-500 flex items-center justify-center shrink-0">
+              <Database className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-sm font-bold text-foreground">Database Backups &amp; Data Safety</h3>
+                {backupsInfo && (
+                  <Badge variant="secondary" className="text-[10px] font-mono">
+                    Live DB: {formatBytes(backupsInfo.dbSizeBytes)}
+                  </Badge>
+                )}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Crash-safe online SQLite backups run automatically once per day (keeps latest {backupsInfo?.maxRetained ?? 14} snapshots in Backend/backups/).
+              </p>
+            </div>
+          </div>
+
+          <Button
+            type="button"
+            size="sm"
+            onClick={handleCreateBackup}
+            disabled={creatingBackup}
+            className="gap-1.5 h-8 px-3 text-xs font-semibold rounded-xl shrink-0"
+          >
+            {creatingBackup ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <HardDrive className="h-3.5 w-3.5" />
+            )}
+            <span>{creatingBackup ? 'Backing up...' : 'Backup Now'}</span>
+          </Button>
+        </div>
+
+        {!backupsInfo || backupsInfo.backups.length === 0 ? (
+          <div className="p-4 rounded-xl bg-muted/30 border border-dashed border-border text-center text-xs text-muted-foreground">
+            No backups recorded yet. Click <strong>Backup Now</strong> to create an immediate snapshot of your invoices, partners, and master catalog.
+          </div>
+        ) : (
+          <div className="rounded-xl border border-border divide-y divide-border max-h-60 overflow-y-auto">
+            {backupsInfo.backups.map((snap) => (
+              <div
+                key={snap.filename}
+                className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-muted/30 transition-colors"
+              >
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-mono font-semibold text-foreground truncate">
+                      {snap.filename}
+                    </span>
+                    <Badge
+                      variant="outline"
+                      className={`text-[10px] py-0 px-1.5 ${
+                        snap.kind === 'auto'
+                          ? 'text-emerald-600 dark:text-emerald-400 border-emerald-500/30 bg-emerald-500/10'
+                          : 'text-primary border-primary/30 bg-primary/10'
+                      }`}
+                    >
+                      {snap.kind === 'auto' ? 'Auto' : 'Manual'}
+                    </Badge>
+                    <span className="text-[11px] font-mono text-muted-foreground">
+                      {formatBytes(snap.sizeBytes)}
+                    </span>
+                  </div>
+                  <p className="text-[10px] font-mono text-muted-foreground">
+                    {new Date(snap.createdAt).toLocaleString()}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <a
+                    href={getBackupDownloadUrl(snap.filename)}
+                    download={snap.filename}
+                    title="Download SQLite snapshot"
+                    className="h-7 w-7 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                  </a>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => handleDeleteBackup(snap.filename)}
+                    title="Delete backup snapshot"
+                    className="h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
               </div>
             ))}
           </div>

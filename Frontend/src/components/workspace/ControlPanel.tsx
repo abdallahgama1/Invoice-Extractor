@@ -12,6 +12,8 @@ import {
   ArrowLeft,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -41,6 +43,10 @@ interface ControlPanelProps {
   historyId?: number | null;
   onClearWorkspace?: () => void;
   hasLineItems?: boolean;
+  prevInvoiceId?: number | null;
+  nextInvoiceId?: number | null;
+  queuePositionLabel?: string | null;
+  onNavigateInvoice?: (id: number) => void;
 }
 
 export const ControlPanel: React.FC<ControlPanelProps> = React.memo(({
@@ -52,6 +58,10 @@ export const ControlPanel: React.FC<ControlPanelProps> = React.memo(({
   historyId,
   onClearWorkspace,
   hasLineItems = false,
+  prevInvoiceId = null,
+  nextInvoiceId = null,
+  queuePositionLabel = null,
+  onNavigateInvoice,
 }) => {
   const disabled = uiStatus !== 'idle';
   const isOrderBill = metadata.billType === 'OrderBills';
@@ -113,6 +123,35 @@ export const ControlPanel: React.FC<ControlPanelProps> = React.memo(({
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>Invoices</span>
             </Button>
+          )}
+          {onNavigateInvoice && (prevInvoiceId !== null || nextInvoiceId !== null) && (
+            <div className="inline-flex items-center gap-0.5 bg-muted/45 border border-border/70 rounded-lg px-0.5 py-0.5 shrink-0">
+              <Button
+                variant="ghost"
+                size="icon"
+                disabled={disabled || prevInvoiceId === null}
+                onClick={() => prevInvoiceId !== null && onNavigateInvoice(prevInvoiceId)}
+                className="h-6 w-6 rounded-md text-muted-foreground hover:text-foreground disabled:opacity-30"
+                title="Previous Invoice (Alt + ←)"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </Button>
+              {queuePositionLabel && (
+                <span className="text-[10px] font-mono tabular-nums text-muted-foreground px-1 select-none">
+                  {queuePositionLabel}
+                </span>
+              )}
+              <Button
+                variant="ghost"
+                size="icon"
+                disabled={disabled || nextInvoiceId === null}
+                onClick={() => nextInvoiceId !== null && onNavigateInvoice(nextInvoiceId)}
+                className="h-6 w-6 rounded-md text-muted-foreground hover:text-foreground disabled:opacity-30"
+                title="Next Invoice (Alt + →)"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+            </div>
           )}
           <div className="h-4 w-px bg-border/80 hidden sm:block" />
           <div className="flex items-center gap-2 min-w-0">

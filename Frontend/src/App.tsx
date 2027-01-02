@@ -32,6 +32,7 @@ function AppContent() {
   const [partnerSearch, setPartnerSearch] = useState<string>('');
 
   const [historyInvoices, setHistoryInvoices] = useState<any[]>([]);
+  const [reviewQueueIds, setReviewQueueIds] = useState<number[]>([]);
   const [partnerCount, setPartnerCount] = useState<number>(() => getPartners().length);
   const [isBatchDialogOpen, setIsBatchDialogOpen] = useState<boolean>(false);
   const [uploadPreset, setUploadPreset] = useState<UploadPresetContext | null>(null);
@@ -70,6 +71,11 @@ function AppContent() {
     setMetadata,
     lineItems,
     setLineItems,
+    canUndo,
+    canRedo,
+    undoLineItems,
+    redoLineItems,
+    flushPendingSave,
     invoiceGrandTotal,
     activePartner,
     savePartnerRule,
@@ -194,11 +200,72 @@ function AppContent() {
     }
   };
 
-  const handleSelectInvoice = useCallback((id: number) => {
+  const handleSelectInvoice = useCallback(async (id: number, orderedQueueIds?: number[]) => {
+    await flushPendingSave();
     setWorkspaceSearch('');
+    if (Array.isArray(orderedQueueIds) && orderedQueueIds.length > 0) {
+      setReviewQueueIds(orderedQueueIds);
+    }
     loadHistoryItem(id);
     setCurrentView('workspace');
-  }, [loadHistoryItem]);
+  }, [flushPendingSave, loadHistoryItem]);
+
+  const handleNavigateQueueInvoice = useCallback(async (targetId: number) => {
+    await flushPendingSave();
+    setWorkspaceSearch('');
+    loadHistoryItem(targetId);
+  }, [flushPendingSave, loadHistoryItem]);
+
+  const handleBulkExportInvoices = useCallback(async (ids: number[]) => {
+    try {
+      const zipBlob = await api.exportBulkInvoices(ids);
+      const today = new Date().toISOString().split('T')[0];
+      const url = window.URL.createObjectURL(new Blob([zipBlob], { type: 'application/zip' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `Invoices_Export_${today}.zip`);
+      document.body.appendChild(link);
+      link.click();
+      link.parentNode?.removeChild(link);
+      window.URL.revokeObjectURL(url);
+      await refreshHistory();
+    } catch (err) {
+      console.error('Failed to bulk export invoices:', err);
+      alert('Failed to export selected invoices. Please try again.');
+    }
+  }, [refreshHistory]);
+
+  // Compute Prev/Next IDs from active Dashboard review queue (falling back to full history list)
+  const activeQueue = reviewQueueIds.length > 0
+    ? reviewQueueIds
+    : historyInvoices.map((inv: any) => inv.id);
+  const currentQueueIdx = historyId ? activeQueue.indexOf(historyId) : -1;
+  const prevInvoiceId = currentQueueIdx > 0 ? activeQueue[currentQueueIdx - 1] : null;
+  const nextInvoiceId =
+    currentQueueIdx >= 0 && currentQueueIdx < activeQueue.length - 1
+      ? activeQueue[currentQueueIdx + 1]
+      : null;
+  const queuePositionLabel =
+    currentQueueIdx >= 0 && activeQueue.length > 1
+      ? `${currentQueueIdx + 1} / ${activeQueue.length}`
+      : null;
+
+  // Global Alt+Left / Alt+Right shortcuts inside Workspace to step cleanly through invoices
+  useEffect(() => {
+    if (currentView !== 'workspace' || uiStatus !== 'idle') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === 'ArrowLeft' && prevInvoiceId !== null) {
+        e.preventDefault();
+        handleNavigateQueueInvoice(prevInvoiceId);
+      } else if (e.key === 'ArrowRight' && nextInvoiceId !== null) {
+        e.preventDefault();
+        handleNavigateQueueInvoice(nextInvoiceId);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentView, uiStatus, prevInvoiceId, nextInvoiceId, handleNavigateQueueInvoice]);
 
   const handleDeleteInvoice = useCallback(async (id: number) => {
     if (!confirm('Are you sure you want to delete this invoice record?')) return;
@@ -381,6 +448,7 @@ function AppContent() {
               onSelectInvoice={handleSelectInvoice}
               onDeleteInvoice={handleDeleteInvoice}
               onBulkDeleteInvoices={handleBulkDeleteInvoices}
+              onBulkExportInvoices={handleBulkExportInvoices}
               onRefreshHistory={refreshHistory}
               historyInvoices={historyInvoices}
               onUploadClick={handleOpenDefaultUpload}
@@ -431,6 +499,10 @@ function AppContent() {
                 onBackToDashboard={handleBackToDashboard}
                 onClearWorkspace={handleClearAndBack}
                 hasLineItems={lineItems.length > 0}
+                prevInvoiceId={prevInvoiceId}
+                nextInvoiceId={nextInvoiceId}
+                queuePositionLabel={queuePositionLabel}
+                onNavigateInvoice={handleNavigateQueueInvoice}
               />
 
               <div
@@ -462,6 +534,12 @@ function AppContent() {
                     isSplitView={showEmbeddedSplit}
                     onToggleSplitView={toggleSplitView}
                     openDocModalSignal={openDocModalSignal}
+                    canUndo={canUndo}
+                    canRedo={canRedo}
+                    onUndo={undoLineItems}
+                    onRedo={redoLineItems}
+                    historyId={historyId}
+                    onOpenInvoice={handleNavigateQueueInvoice}
                   />
                 </div>
 

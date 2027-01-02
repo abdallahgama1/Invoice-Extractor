@@ -8,14 +8,17 @@ import historyRoutes from './routes/history.js';
 import productsRoutes from './routes/products.js';
 import partnersRoutes from './routes/partners.js';
 import aliasesRoutes from './routes/aliases.js';
+import backupsRoutes from './routes/backups.js';
 import { initDB } from './database/db.js';
 import { seedPartnersIfEmpty } from './services/partnerStoreService.js';
 import { loadAliases } from './services/barcodeAliasService.js';
+import { scheduleDailyBackups } from './services/backupService.js';
 
-// Initialize DB, seed default ERP partners, and load learned barcode aliases
+// Initialize DB, seed default ERP partners, load learned barcode aliases, and schedule daily backups
 initDB();
 seedPartnersIfEmpty();
 loadAliases();
+scheduleDailyBackups();
 
 const app = express();
 const PORT = process.env.PORT || 11440;
@@ -33,6 +36,7 @@ app.use('/api/history', historyRoutes);
 app.use('/api/products', productsRoutes);
 app.use('/api/partners', partnersRoutes);
 app.use('/api/aliases', aliasesRoutes);
+app.use('/api/backups', backupsRoutes);
 
 // Serve Frontend Build
 const frontendDistPath = path.join(__dirname, '../Frontend/dist');

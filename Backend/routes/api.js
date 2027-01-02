@@ -2,6 +2,7 @@ import express from 'express';
 import multer from 'multer';
 import fs from 'fs/promises';
 import path from 'path';
+import JSZip from 'jszip';
 import {
   extractInvoiceData,
   extractInvoiceDataBatched,
@@ -667,6 +668,118 @@ router.post('/generate-excel', async (req, res, next) => {
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     
     res.send(excelBuffer);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// POST /api/export-bulk
+// Generates native ERP .xlsx workbooks for multiple selected invoices, marks them generated, and bundles into one .zip
+router.post('/export-bulk', async (req, res, next) => {
+  try {
+    const rawIds = req.body?.ids;
+    if (!Array.isArray(rawIds) || rawIds.length === 0) {
+      return res.status(400).json({ error: 'Please select at least one invoice to export.' });
+    }
+    if (rawIds.length > 100) {
+      return res.status(400).json({ error: 'Cannot bulk-export more than 100 invoices at once.' });
+    }
+
+    const ids = [...new Set(rawIds.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0))];
+    if (ids.length === 0) {
+      return res.status(400).json({ error: 'No valid invoice IDs provided.' });
+    }
+
+    const zip = new JSZip();
+    const today = new Date().toISOString().split('T')[0];
+    const usedNames = new Set();
+    const selectStmt = db.prepare('SELECT * FROM invoice_history WHERE id = ?');
+    const markGeneratedStmt = db.prepare(`UPDATE invoice_history SET status = 'generated' WHERE id = ?`);
+
+    let exportedCount = 0;
+
+    for (const id of ids) {
+      const record = selectStmt.get(id);
+      if (!record) continue;
+
+      let parsedItems = [];
+      try {
+        parsedItems = JSON.parse(record.line_items || '[]');
+      } catch {
+        parsedItems = [];
+      }
+      if (!Array.isArray(parsedItems)) parsedItems = [];
+
+      const normalizedItems = parsedItems.map((it) => ({
+        barcode: it?.barcode || '',
+        product_name: it?.product_name || '',
+        quantity: Number(it?.quantity) || 0,
+        price: Number(it?.price ?? it?.unit_price) || 0,
+      }));
+
+      const targetType = record.bill_type === 'SalesBills' ? 'SalesBills' : 'OrderBills';
+      const partnerIdStr = record.partner_id !== null && record.partner_id !== undefined ? String(record.partner_id) : '';
+      const agentIdStr = record.agent_id !== null && record.agent_id !== undefined ? String(record.agent_id) : '302';
+      const invDate = record.invoice_date || (record.created_at ? String(record.created_at).slice(0, 10) : today);
+      const fDate = record.f_date || today;
+      const invNum = record.invoice_number || '';
+
+      const invoiceData = {
+        billType: targetType,
+        fDate,
+        suppId: targetType === 'OrderBills' ? partnerIdStr : '',
+        custId: targetType === 'SalesBills' ? partnerIdStr : '',
+        orderAgentId: targetType === 'OrderBills' ? agentIdStr : '',
+        salesAgentId: targetType === 'SalesBills' ? agentIdStr : '',
+        purInvOriginal: invNum,
+        fDateSupp: invDate,
+        partnerId: partnerIdStr,
+        agentId: agentIdStr,
+        storeId: 1,
+        invoiceNumber: invNum,
+        invoiceDate: invDate,
+        items: normalizedItems,
+      };
+
+      const excelBuffer = await generateExcelFile(targetType, invoiceData);
+
+      // Persist workbook locally & mark exported
+      const invoiceDir = path.join(process.cwd(), 'storage', `invoice_${id}`);
+      await fs.mkdir(invoiceDir, { recursive: true });
+      await fs.writeFile(path.join(invoiceDir, `${targetType}.xlsx`), Buffer.from(excelBuffer));
+      markGeneratedStmt.run(id);
+
+      const safeInvNum = String(invNum || '')
+        .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
+        .replace(/\s+/g, '_')
+        .slice(0, 32);
+
+      let entryName = safeInvNum
+        ? `${targetType}_${safeInvNum}_#${id}.xlsx`
+        : `${targetType}_#${id}.xlsx`;
+
+      if (usedNames.has(entryName)) {
+        entryName = `${targetType}_#${id}_${exportedCount + 1}.xlsx`;
+      }
+      usedNames.add(entryName);
+
+      zip.file(entryName, Buffer.from(excelBuffer));
+      exportedCount++;
+    }
+
+    if (exportedCount === 0) {
+      return res.status(404).json({ error: 'None of the selected invoices were found.' });
+    }
+
+    const zipBuffer = await zip.generateAsync({
+      type: 'nodebuffer',
+      compression: 'DEFLATE',
+      compressionOptions: { level: 6 },
+    });
+
+    res.setHeader('Content-Disposition', `attachment; filename="Invoices_Export_${today}.zip"`);
+    res.setHeader('Content-Type', 'application/zip');
+    res.send(zipBuffer);
   } catch (error) {
     next(error);
   }

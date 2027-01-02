@@ -197,6 +197,72 @@ export const getMasterCount = () => {
 };
 
 /**
+ * Incrementally inserts or updates a single product in the live 46k+ in-memory index (< 0.5ms)
+ * without triggering a full SQLite reload.
+ */
+export const upsertMasterIndexRow = (row) => {
+  ensureMasterIndexLoaded();
+  const code = String(row?.barcode || '').trim();
+  if (!code) return null;
+
+  const upper = code.toUpperCase();
+  const existing = exactMap.get(code) || exactMap.get(upper);
+  const tokens = tokenizeName(row.item_name);
+
+  if (existing) {
+    existing.item_name = row.item_name || existing.item_name || '';
+    existing.category = row.category ?? existing.category ?? '';
+    existing.sub_category = row.sub_category ?? existing.sub_category ?? '';
+    existing.packing_unit = row.packing_unit ?? existing.packing_unit ?? '';
+    existing.cost_price = Number(row.cost_price) || 0;
+    existing.selling_price = Number(row.selling_price) || 0;
+    existing._tokens = tokens;
+    existing._normName = normalizeArabicText(existing.item_name || '');
+    const idx = allRows.indexOf(existing);
+    if (idx >= 0) {
+      for (const tok of tokens) addToBucket(nameTokenIndex, tok, idx);
+    }
+    return existing;
+  }
+
+  const record = {
+    barcode: code,
+    item_name: row.item_name || '',
+    category: row.category || '',
+    sub_category: row.sub_category || '',
+    packing_unit: row.packing_unit || '',
+    cost_price: Number(row.cost_price) || 0,
+    selling_price: Number(row.selling_price) || 0,
+    _tokens: tokens,
+    _normName: normalizeArabicText(row.item_name || ''),
+  };
+
+  const idx = allRows.push(record) - 1;
+  exactMap.set(code, record);
+  exactMap.set(upper, record);
+
+  if (/^\d{8,14}$/.test(code)) {
+    const stripped = code.replace(/^0+/, '');
+    if (stripped.length >= 7 && !strippedZeroMap.has(stripped)) {
+      strippedZeroMap.set(stripped, record);
+    }
+    const k = Math.min(6, Math.floor(code.length / 2));
+    addToBucket(prefixBuckets, code.slice(0, k), idx);
+    addToBucket(suffixBuckets, code.slice(-k), idx);
+  } else if (/[A-Za-z]/.test(code)) {
+    const compact = upper.replace(/[-\s]/g, '');
+    if (compact.length >= 4 && !noHyphenMap.has(compact)) {
+      noHyphenMap.set(compact, record);
+    }
+  }
+
+  for (const tok of tokens) {
+    addToBucket(nameTokenIndex, tok, idx);
+  }
+  return record;
+};
+
+/**
  * Finds an exact or deterministically canonical barcode match in products_master.
  * Returns { match, barcode } or null.
  */

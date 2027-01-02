@@ -166,7 +166,7 @@ export const useWorkspace = () => {
       salesAgentId: defaults.salesAgentId,
     };
   });
-  const [lineItems, setLineItems] = useState<LineItem[]>([]);
+  const [lineItems, rawSetLineItems] = useState<LineItem[]>([]);
   const [invoiceGrandTotal, setInvoiceGrandTotal] = useState<number | null>(null);
   const [sourceImageUrl, setSourceImageUrl] = useState<string | null>(null);
   const [sourceImageUrls, setSourceImageUrls] = useState<string[]>([]);
@@ -178,12 +178,78 @@ export const useWorkspace = () => {
   const [auditNotice, setAuditNotice] = useState<string | null>(null);
   const [partnerVersion, setPartnerVersion] = useState<number>(0);
 
+  // Bounded Undo/Redo history stack for grid edits (max 30 snapshots, coalesces rapid keystrokes)
+  const MAX_UNDO_STEPS = 30;
+  const undoStackRef = useRef<LineItem[][]>([]);
+  const redoStackRef = useRef<LineItem[][]>([]);
+  const lastUndoPushAtRef = useRef<number>(0);
+  const [historyVersion, setHistoryVersion] = useState<number>(0);
+
+  const clearUndoHistory = useCallback(() => {
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    lastUndoPushAtRef.current = 0;
+    setHistoryVersion(v => v + 1);
+  }, []);
+
+  const setLineItems: React.Dispatch<React.SetStateAction<LineItem[]>> = useCallback((action) => {
+    rawSetLineItems(prev => {
+      const next = typeof action === 'function' ? action(prev) : action;
+      if (next === prev) return prev;
+
+      const now = Date.now();
+      const lengthChanged = next.length !== prev.length;
+      const shouldPush =
+        undoStackRef.current.length === 0 ||
+        lengthChanged ||
+        now - lastUndoPushAtRef.current > 600;
+
+      if (shouldPush) {
+        undoStackRef.current.push(prev);
+        if (undoStackRef.current.length > MAX_UNDO_STEPS) {
+          undoStackRef.current.shift();
+        }
+      }
+      lastUndoPushAtRef.current = now;
+      redoStackRef.current = [];
+      setHistoryVersion(v => v + 1);
+      return next;
+    });
+  }, []);
+
+  const undoLineItems = useCallback(() => {
+    const previous = undoStackRef.current.pop();
+    if (!previous) return;
+    rawSetLineItems(curr => {
+      redoStackRef.current.push(curr);
+      return previous;
+    });
+    lastUndoPushAtRef.current = 0;
+    setHistoryVersion(v => v + 1);
+  }, []);
+
+  const redoLineItems = useCallback(() => {
+    const restored = redoStackRef.current.pop();
+    if (!restored) return;
+    rawSetLineItems(curr => {
+      undoStackRef.current.push(curr);
+      return restored;
+    });
+    lastUndoPushAtRef.current = 0;
+    setHistoryVersion(v => v + 1);
+  }, []);
+
+  const canUndo = historyVersion >= 0 && undoStackRef.current.length > 0;
+  const canRedo = historyVersion >= 0 && redoStackRef.current.length > 0;
+
   // Track if metadata was just loaded from history to avoid unnecessary initial sync
   const isLoadedRef = useRef<boolean>(false);
   const saveStatusRef = useRef<'idle' | 'saving' | 'saved'>('idle');
   const lastValidatedSigRef = useRef<string>('');
   const promptNotesRef = useRef<string>(promptNotes);
   const lastAutoFilledRuleRef = useRef<string>('');
+  const pendingSaveFnRef = useRef<(() => Promise<void>) | null>(null);
+  const pendingSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const updateSaveStatus = useCallback((next: 'idle' | 'saving' | 'saved') => {
     if (saveStatusRef.current !== next) {
@@ -316,7 +382,12 @@ export const useWorkspace = () => {
 
     updateSaveStatus('saving');
 
-    const timer = setTimeout(async () => {
+    const executeSave = async () => {
+      pendingSaveFnRef.current = null;
+      if (pendingSaveTimerRef.current) {
+        clearTimeout(pendingSaveTimerRef.current);
+        pendingSaveTimerRef.current = null;
+      }
       try {
         const partnerId = metadata.billType === 'SalesBills' ? metadata.custId : metadata.suppId;
         const agentId = metadata.billType === 'SalesBills' ? metadata.salesAgentId : metadata.orderAgentId;
@@ -376,18 +447,34 @@ export const useWorkspace = () => {
         console.error('Failed to auto-sync invoice changes:', err);
         updateSaveStatus('idle');
       }
-    }, 1000);
+    };
 
-    return () => clearTimeout(timer);
+    pendingSaveFnRef.current = executeSave;
+    const timer = setTimeout(executeSave, 1000);
+    pendingSaveTimerRef.current = timer;
+
+    return () => {
+      clearTimeout(timer);
+      if (pendingSaveTimerRef.current === timer) {
+        pendingSaveTimerRef.current = null;
+      }
+    };
   }, [historyId, metadataSignature, persistedItemsSignature, updateSaveStatus]);
+
+  const flushPendingSave = useCallback(async () => {
+    if (pendingSaveFnRef.current) {
+      await pendingSaveFnRef.current();
+    }
+  }, []);
 
   // Reset workspace to clean "Create New Invoice" view without touching the database
   const createNewInvoice = () => {
     const defaults = getDefaults();
     isLoadedRef.current = true;
     lastAutoFilledRuleRef.current = '';
+    clearUndoHistory();
     setHistoryId(null);
-    setLineItems([]);
+    rawSetLineItems([]);
     setInvoiceGrandTotal(null);
     setSourceImageUrl(null);
     setSourceImageUrls([]);
@@ -488,12 +575,13 @@ export const useWorkspace = () => {
 
       // Batch all hydrated state updates synchronously after awaits so auto-save skips this hydration render
       isLoadedRef.current = true;
+      clearUndoHistory();
       lastValidatedSigRef.current = formattedItems
         .map(item => `${item.barcode?.trim() || ''}::${item.barcode?.trim() ? '' : (item.product_name?.trim() || '')}`)
         .join('|');
       setHistoryId(newHistoryId);
       setInvoiceGrandTotal(extractedGrandTotal);
-      setLineItems(formattedItems);
+      rawSetLineItems(formattedItems);
       if (typeof data.promptNotes === 'string' && data.promptNotes.trim() && !notesToSend.trim()) {
         setPromptNotes(data.promptNotes);
         lastAutoFilledRuleRef.current = data.promptNotes.trim();
@@ -581,6 +669,7 @@ export const useWorkspace = () => {
 
       // Batch all hydrated state updates synchronously after awaits so auto-save skips this hydration render
       isLoadedRef.current = true;
+      clearUndoHistory();
       lastValidatedSigRef.current = loadedItems
         .map(item => `${item.barcode?.trim() || ''}::${item.barcode?.trim() ? '' : (item.product_name?.trim() || '')}`)
         .join('|');
@@ -605,7 +694,7 @@ export const useWorkspace = () => {
         }));
       }
       setInvoiceGrandTotal(savedGrandTotal);
-      setLineItems(loadedItems);
+      rawSetLineItems(loadedItems);
       setPromptNotes(data.prompt_notes || '');
       lastAutoFilledRuleRef.current = '';
 
@@ -638,7 +727,8 @@ export const useWorkspace = () => {
 
   const loadDemoData = () => {
     const defaults = getDefaults();
-    setLineItems(SAMPLE_ITEMS.map((item, idx) => ({ ...item, id: `demo-${idx}` })));
+    clearUndoHistory();
+    rawSetLineItems(SAMPLE_ITEMS.map((item, idx) => ({ ...item, id: `demo-${idx}` })));
     setMetadata({
       billType: getLastBillType(),
       fDate: new Date().toISOString().split('T')[0],
@@ -676,7 +766,8 @@ export const useWorkspace = () => {
     const defaults = getDefaults();
     isLoadedRef.current = true;
     lastAutoFilledRuleRef.current = '';
-    setLineItems([]);
+    clearUndoHistory();
+    rawSetLineItems([]);
     setInvoiceGrandTotal(null);
     setSourceImageUrl(null);
     setSourceImageUrls([]);
@@ -771,7 +862,7 @@ export const useWorkspace = () => {
         itemsToValidate.length > 0
           ? await api.validateProducts(barcodes, itemsToValidate)
           : {};
-      setLineItems(prev => {
+      rawSetLineItems(prev => {
         const { items, changed } = applyValidationToItems(prev, validationResult);
         return changed ? items : prev;
       });
@@ -851,11 +942,12 @@ export const useWorkspace = () => {
           : null;
 
       isLoadedRef.current = true;
+      clearUndoHistory();
       lastValidatedSigRef.current = formattedItems
         .map(item => `${item.barcode?.trim() || ''}::${item.barcode?.trim() ? '' : (item.product_name?.trim() || '')}`)
         .join('|');
       setInvoiceGrandTotal(extractedGrandTotal);
-      setLineItems(formattedItems);
+      rawSetLineItems(formattedItems);
 
       setMetadata(prev => ({
         ...prev,
@@ -881,6 +973,11 @@ export const useWorkspace = () => {
     setMetadata,
     lineItems,
     setLineItems,
+    canUndo,
+    canRedo,
+    undoLineItems,
+    redoLineItems,
+    flushPendingSave,
     invoiceGrandTotal,
     activePartner,
     savePartnerRule,

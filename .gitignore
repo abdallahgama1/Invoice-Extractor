@@ -17,6 +17,7 @@ Backend/.env.*
 *.db
 Backend/database.sqlite
 Backend/storage/
+Backend/backups/
 
 # Build Outputs
 Frontend/dist/

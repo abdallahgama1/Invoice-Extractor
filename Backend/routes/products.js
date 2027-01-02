@@ -4,12 +4,15 @@ import * as XLSX from 'xlsx';
 import db from '../database/db.js';
 import {
   normalizeArabicNumerals,
+  normalizeLocalBarcode,
   reloadMasterIndex,
+  upsertMasterIndexRow,
   getMasterCount,
   findExactOrCanonical,
   findFuzzySuggestions,
   searchMasterProducts,
 } from '../services/masterSearchService.js';
+import { getPartner } from '../services/partnerStoreService.js';
 
 const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage() });
@@ -34,6 +37,156 @@ router.get('/search', (req, res) => {
   } catch (error) {
     console.error('Error searching master products:', error);
     res.status(500).json({ error: 'Failed to search master catalog' });
+  }
+});
+
+// POST /api/products/add
+// Quickly inserts/updates a single new SKU in SQLite products_master + live in-memory index (< 1ms)
+router.post('/add', (req, res) => {
+  try {
+    const {
+      barcode,
+      item_name = '',
+      category = '',
+      sub_category = '',
+      packing_unit = '',
+      cost_price = 0,
+      selling_price = 0,
+    } = req.body || {};
+
+    const cleanBarcode = normalizeLocalBarcode(normalizeArabicNumerals(barcode || '')).replace(/\s+/g, '').trim();
+    if (!cleanBarcode) {
+      return res.status(400).json({ error: 'A valid barcode is required.' });
+    }
+
+    const row = {
+      barcode: cleanBarcode,
+      item_name: String(item_name || '').trim(),
+      category: String(category || '').trim(),
+      sub_category: String(sub_category || '').trim(),
+      packing_unit: String(packing_unit || '').trim(),
+      cost_price: Number(normalizeArabicNumerals(cost_price)) || 0,
+      selling_price: Number(normalizeArabicNumerals(selling_price)) || 0,
+    };
+
+    db.prepare(`
+      INSERT OR REPLACE INTO products_master (
+        barcode, item_name, category, sub_category, packing_unit, cost_price, selling_price
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      row.barcode,
+      row.item_name,
+      row.category,
+      row.sub_category,
+      row.packing_unit,
+      row.cost_price,
+      row.selling_price
+    );
+
+    upsertMasterIndexRow(row);
+    res.status(201).json({ success: true, product: row, totalCount: getMasterCount() });
+  } catch (error) {
+    console.error('Error adding product to master:', error);
+    res.status(500).json({ error: error.message || 'Failed to add product to Master Catalog' });
+  }
+});
+
+// GET /api/products/:barcode/history?excludeInvoiceId=...&limit=6
+// Returns recent historical prices for a SKU across all saved invoices in SQLite
+router.get('/:barcode/history', (req, res) => {
+  try {
+    const rawBarcode = String(req.params.barcode || '').trim();
+    const cleanBarcode = normalizeLocalBarcode(normalizeArabicNumerals(rawBarcode)).replace(/\s+/g, '').trim();
+    if (!cleanBarcode) {
+      return res.status(400).json({ error: 'Barcode is required.' });
+    }
+
+    const excludeId = req.query?.excludeInvoiceId ? Number(req.query.excludeInvoiceId) : null;
+    const limit = Math.min(Math.max(Number(req.query?.limit) || 6, 1), 15);
+
+    const upperTarget = cleanBarcode.toUpperCase();
+    const strippedTarget = /^\d{8,14}$/.test(cleanBarcode) ? cleanBarcode.replace(/^0+/, '') : null;
+    const searchNeedle = strippedTarget && strippedTarget.length >= 7 ? strippedTarget : cleanBarcode;
+
+    const candidates = db.prepare(`
+      SELECT id, invoice_number, invoice_date, bill_type, partner_id, status, line_items, created_at
+      FROM invoice_history
+      WHERE line_items LIKE ?
+      ORDER BY COALESCE(NULLIF(invoice_date, ''), substr(created_at, 1, 10)) DESC, id DESC
+      LIMIT 60
+    `).all(`%${searchNeedle}%`);
+
+    const entries = [];
+    for (const inv of candidates) {
+      if (excludeId && inv.id === excludeId) continue;
+      let items = [];
+      try {
+        items = JSON.parse(inv.line_items || '[]');
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(items)) continue;
+
+      for (const it of items) {
+        const itCode = normalizeLocalBarcode(normalizeArabicNumerals(it?.barcode || '')).replace(/\s+/g, '').trim();
+        if (!itCode) continue;
+        const itUpper = itCode.toUpperCase();
+        const isMatch =
+          itUpper === upperTarget ||
+          (strippedTarget && /^\d{8,14}$/.test(itCode) && itCode.replace(/^0+/, '') === strippedTarget);
+
+        if (isMatch) {
+          const price = Number(it?.price ?? it?.unit_price) || 0;
+          const quantity = Number(it?.quantity) || 0;
+          const billType = inv.bill_type === 'SalesBills' ? 'SalesBills' : 'OrderBills';
+          const partnerType = billType === 'OrderBills' ? 'supplier' : 'customer';
+          const partnerCode = inv.partner_id !== null && inv.partner_id !== undefined ? String(inv.partner_id) : '';
+          const partner = partnerCode ? getPartner(partnerCode, partnerType) : null;
+
+          entries.push({
+            invoiceId: inv.id,
+            invoiceNumber: inv.invoice_number || `#${inv.id}`,
+            invoiceDate: inv.invoice_date || (inv.created_at ? String(inv.created_at).slice(0, 10) : ''),
+            billType,
+            partnerCode,
+            partnerName: partner?.name || (partnerCode ? `Partner #${partnerCode}` : 'Unassigned'),
+            quantity,
+            price,
+          });
+          break; // One representative entry per invoice
+        }
+      }
+
+      if (entries.length >= limit) break;
+    }
+
+    const masterResolved = findExactOrCanonical(cleanBarcode);
+    const masterCost =
+      masterResolved?.match?.cost_price !== undefined && masterResolved?.match?.cost_price !== null
+        ? Number(masterResolved.match.cost_price)
+        : null;
+
+    const validPrices = entries.map((e) => e.price).filter((p) => p > 0);
+    const summary = validPrices.length > 0
+      ? {
+          count: entries.length,
+          minPrice: Math.min(...validPrices),
+          maxPrice: Math.max(...validPrices),
+          avgPrice: Number((validPrices.reduce((a, b) => a + b, 0) / validPrices.length).toFixed(4)),
+          lastPrice: validPrices[0],
+        }
+      : { count: 0, minPrice: null, maxPrice: null, avgPrice: null, lastPrice: null };
+
+    res.json({
+      barcode: cleanBarcode,
+      masterCost,
+      masterItemName: masterResolved?.match?.item_name || '',
+      summary,
+      entries,
+    });
+  } catch (error) {
+    console.error('Error fetching SKU price history:', error);
+    res.status(500).json({ error: 'Failed to load SKU price history' });
   }
 });
 
